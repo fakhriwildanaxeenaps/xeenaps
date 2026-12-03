@@ -2,6 +2,7 @@
 
 You are an AI developer assisting in building a brand-new web application from scratch. Since this is a fresh project, we adhere to a strict **Modular Monolith** and **Atomic Design** architecture from the very first line of code.
 
+
 ---
 
 ## 🚨 RULE SUPERPRIORITAS
