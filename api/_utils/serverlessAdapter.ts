@@ -28,6 +28,8 @@ const API_ROUTE_LOADERS: Record<string, HandlerLoader> = {
   '/api/cron-ping': () => import('../cron-ping'),
   '/api/push-subscribe': () => import('../push-subscribe'),
   '/api/push-dispatch': () => import('../push-dispatch'),
+  '/api/client-env': () => import('../client-env'),
+  '/api/config/public': () => import('../client-env'),
 };
 
 export function hydrateProcessEnv(env?: Record<string, unknown>): void {
@@ -43,6 +45,17 @@ export function hydrateProcessEnv(env?: Record<string, unknown>): void {
     if (typeof value === 'string' && !g.process.env[key]) {
       g.process.env[key] = value;
     }
+  }
+  // Cross-map VITE_ and non-VITE_ Supabase aliases
+  if (g.process.env.SUPABASE_URL && !g.process.env.VITE_SUPABASE_URL) {
+    g.process.env.VITE_SUPABASE_URL = g.process.env.SUPABASE_URL;
+  } else if (g.process.env.VITE_SUPABASE_URL && !g.process.env.SUPABASE_URL) {
+    g.process.env.SUPABASE_URL = g.process.env.VITE_SUPABASE_URL;
+  }
+  if (g.process.env.SUPABASE_ANON_KEY && !g.process.env.VITE_SUPABASE_ANON_KEY) {
+    g.process.env.VITE_SUPABASE_ANON_KEY = g.process.env.SUPABASE_ANON_KEY;
+  } else if (g.process.env.VITE_SUPABASE_ANON_KEY && !g.process.env.SUPABASE_ANON_KEY) {
+    g.process.env.SUPABASE_ANON_KEY = g.process.env.VITE_SUPABASE_ANON_KEY;
   }
 }
 

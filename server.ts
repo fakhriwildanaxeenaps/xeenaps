@@ -483,6 +483,7 @@ app.all('/api/push-dispatch', lazyHandler(() => import('./api/push-dispatch')));
 app.all('/api/audio/validate', lazyHandler(() => import('./api/audio-validate')));
 app.all('/api/gemini/tts', lazyHandler(() => import('./api/gemini-tts')));
 app.all('/api/tts/piper', lazyHandler(() => import('./api/tts-piper')));
+app.all(['/api/client-env', '/api/config/public'], lazyHandler(() => import('./api/client-env')));
 
 // ==========================================
 // 4. HTTP & WebSocket Server Setup (Gemini Live API)

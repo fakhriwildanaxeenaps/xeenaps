@@ -13,6 +13,7 @@ import { fetchVipAd } from '@logic/services/AdService';
 import { executePingHeartbeat } from '@logic/services/PingMonitoringService';
 import { AccessMode, checkServerSessionStatus, SessionStatus } from '@logic/services/AccessService';
 import { hydrateResearchDbMode } from '@logic/libs/researchDbClient';
+import { ensureSupabaseClient } from '@logic/libs/supabaseClient';
 import Sidebar from '@ui/components/layout/Sidebar';
 import Header from '@ui/components/layout/Header';
 import LayoutWrapper from '@ui/components/layout/LayoutWrapper';
@@ -273,7 +274,31 @@ const XeenapsApp: React.FC<XeenapsAppProps> = ({
       }
     };
     void initAd();
-  }, [loadLibraryData]);
+
+    // Ensure Supabase client is ready (handles runtime env from Cloudflare / Serverless)
+    void ensureSupabaseClient().then((client) => {
+      if (client) {
+        void hydrateResearchDbMode();
+        void loadLibraryData({ showSpinner: false });
+        if (isDashboardRoute) {
+          void loadDashboardData(false);
+        }
+      }
+    });
+
+    const handleSupabaseReady = () => {
+      void hydrateResearchDbMode();
+      void loadLibraryData({ showSpinner: false });
+      if (isDashboardRoute) {
+        void loadDashboardData(false);
+      }
+    };
+    window.addEventListener('xeenaps:supabase-ready', handleSupabaseReady);
+
+    return () => {
+      window.removeEventListener('xeenaps:supabase-ready', handleSupabaseReady);
+    };
+  }, [loadLibraryData, isDashboardRoute, loadDashboardData]);
 
   useEffect(() => {
     if (isDashboardRoute && !dashboardLoadedRef.current && !dashboardFetchingRef.current) {
