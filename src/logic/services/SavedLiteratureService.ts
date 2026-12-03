@@ -11,10 +11,13 @@ import {
   readJsonShard,
   writeJsonShard,
 } from './jsonShardHelper';
+import { getCachedS3Shard } from './libraryCacheService';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
 const LOCAL_STORAGE_KEY = 'xeenaps_saved_literature_v1';
+const LOCAL_TOTAL_COUNT_KEY = 'xeenaps_saved_literature_total_v1';
 const EVENT_SAVED_LITERATURE_CHANGED = 'xeenaps_saved_literature_changed';
+export const EVENT_SAVED_LITERATURE_SYNCED = 'xeenaps_saved_literature_synced';
 
 const SAVED_LIT_LIST_COLUMNS = [
   'id',
@@ -25,6 +28,7 @@ const SAVED_LIT_LIST_COLUMNS = [
   'venue',
   'citationCount',
   'abstract',
+  'search_index',
   'isOpenAccess',
   'pdfUrl',
   'oaUrl',
@@ -70,6 +74,7 @@ export interface FetchSavedResponse {
 
 // Memory Cache & Helpers
 let memoryCache: SavedLiteratureItem[] | null = null;
+let memoryTotalCount: number | null = null;
 
 const getStoredLocalItems = (): SavedLiteratureItem[] => {
   if (typeof window === 'undefined') return [];
@@ -90,15 +95,62 @@ const getStoredLocalItems = (): SavedLiteratureItem[] => {
   }
 };
 
-const persistLocalItems = (items: SavedLiteratureItem[]) => {
+const getStoredTotalCount = (fallbackLength: number): number => {
+  if (typeof window === 'undefined') return fallbackLength;
+  if (memoryTotalCount !== null) return Math.max(memoryTotalCount, fallbackLength);
+  try {
+    const raw = localStorage.getItem(LOCAL_TOTAL_COUNT_KEY);
+    if (raw) {
+      const n = parseInt(raw, 10);
+      if (Number.isFinite(n) && n >= 0) {
+        memoryTotalCount = n;
+        return Math.max(n, fallbackLength);
+      }
+    }
+  } catch {}
+  return fallbackLength;
+};
+
+const persistTotalCount = (count: number) => {
+  memoryTotalCount = Math.max(0, count);
+  if (typeof window === 'undefined') return;
+  try {
+    localStorage.setItem(LOCAL_TOTAL_COUNT_KEY, String(memoryTotalCount));
+  } catch {}
+};
+
+const persistLocalItems = (
+  items: SavedLiteratureItem[],
+  options: { emitChanged?: boolean; totalCount?: number } = {}
+) => {
+  const { emitChanged = true, totalCount } = options;
   memoryCache = items;
+  if (typeof totalCount === 'number' && Number.isFinite(totalCount)) {
+    persistTotalCount(totalCount);
+  }
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(items));
-    window.dispatchEvent(new CustomEvent(EVENT_SAVED_LITERATURE_CHANGED));
+    window.dispatchEvent(new CustomEvent(EVENT_SAVED_LITERATURE_SYNCED));
+    if (emitChanged) {
+      window.dispatchEvent(new CustomEvent(EVENT_SAVED_LITERATURE_CHANGED));
+    }
   } catch (err) {
     console.warn('[SavedLiteratureService] Failed writing localStorage cache:', err);
   }
+};
+
+export const getSavedLiteratureWarmCache = (
+  limit: number = 15
+): { items: SavedLiteratureItem[]; totalCount: number } => {
+  const cached = getStoredLocalItems();
+  const sorted = [...cached].sort(
+    (a, b) => new Date(b.savedAt || 0).getTime() - new Date(a.savedAt || 0).getTime()
+  );
+  return {
+    items: sorted.slice(0, limit),
+    totalCount: getStoredTotalCount(cached.length),
+  };
 };
 
 export const getSavedLiteratureIds = (): Set<string> => {
@@ -121,7 +173,9 @@ export const isLiteratureSaved = (article: Partial<LiteratureArticle>): boolean 
 };
 
 /**
- * Fetch Saved Literature with Anti-Full-Table-Scan Pagination
+ * Fetch Saved Literature with Anti-Full-Table-Scan Pagination.
+ * Uses local IndexedDB shard cache + DB search_index immediately without blocking
+ * on N sequential/batched network S3 requests.
  */
 export const fetchSavedLiteraturePaginated = async (
   params: FetchSavedParams = {}
@@ -136,7 +190,7 @@ export const fetchSavedLiteraturePaginated = async (
 
   const client = getResearchDbClient();
 
-  // Try Supabase first if online
+  // Try DB (Supabase or Neon Proxy) first
   if (client) {
     try {
       const from = (page - 1) * limit;
@@ -182,42 +236,65 @@ export const fetchSavedLiteraturePaginated = async (
       );
 
       if (!error && data) {
-        const rawItems: SavedLiteratureItem[] = data.map((row: any) => ({
-          paperId: row.id,
-          title: row.title,
-          authors: Array.isArray(row.authors) ? row.authors : [],
-          year: row.year || 0,
-          doi: row.doi || '',
-          venue: row.venue || '',
-          citationCount: row.citationCount || 0,
-          abstract: row.abstract || '',
-          isOpenAccess: Boolean(row.isOpenAccess),
-          pdfUrl: row.pdfUrl || undefined,
-          oaUrl: row.oaUrl || undefined,
-          url: row.url || '',
-          sourceApi: row.sourceApi || 'Saved',
-          savedAt: row.savedAt || row.created_at || new Date().toISOString(),
-          litJsonId: String(row.lit_json_id || ''),
-          storageNodeUrl: String(row.storage_node_url || ''),
-        }));
+        const rawItems: SavedLiteratureItem[] = data.map((row: any) => {
+          const inlineAbstract = String(row.abstract || '').trim();
+          const previewAbstract = String(row.search_index || '').trim();
+          return {
+            paperId: row.id,
+            title: row.title,
+            authors: Array.isArray(row.authors) ? row.authors : [],
+            year: row.year || 0,
+            doi: row.doi || '',
+            venue: row.venue || '',
+            citationCount: row.citationCount || 0,
+            abstract: inlineAbstract || previewAbstract,
+            isOpenAccess: Boolean(row.isOpenAccess),
+            pdfUrl: row.pdfUrl || undefined,
+            oaUrl: row.oaUrl || undefined,
+            url: row.url || '',
+            sourceApi: row.sourceApi || 'Saved',
+            savedAt: row.savedAt || row.created_at || new Date().toISOString(),
+            litJsonId: String(row.lit_json_id || ''),
+            storageNodeUrl: String(row.storage_node_url || ''),
+          };
+        });
 
-        const items = await hydrateManyWithConcurrency(
-          rawItems,
-          async (item) => {
-            if (item.abstract?.trim() || !isValidS3AssetKey(item.litJsonId)) {
-              return item;
-            }
-            const shard = await readJsonShard<SavedLiteratureS3ShardPayload>({
-              jsonId: item.litJsonId,
-              nodeUrl: item.storageNodeUrl,
-              kind: 'saved_literature',
-            });
-            return shard?.abstract ? { ...item, abstract: shard.abstract } : item;
-          },
-          5
+        // Fast local-only hydration from RAM / IndexedDB (zero network delay)
+        const items = await Promise.all(
+          rawItems.map(async (item) => {
+            if (!isValidS3AssetKey(item.litJsonId)) return item;
+            try {
+              const cachedShard = await getCachedS3Shard<SavedLiteratureS3ShardPayload>(
+                item.litJsonId!
+              );
+              if (cachedShard?.abstract) {
+                return { ...item, abstract: cachedShard.abstract };
+              }
+            } catch {}
+            return item;
+          })
         );
 
-        const total = count || items.length;
+        const total = typeof count === 'number' ? count : items.length;
+
+        // Quietly keep local cache synchronized on default first page without causing reload loops
+        if (page === 1 && !search && !yearStart && !yearEnd && sortBy === 'saved_desc') {
+          const existingLocal = getStoredLocalItems();
+          const itemMap = new Map<string, SavedLiteratureItem>();
+          for (const it of items) {
+            itemMap.set(it.paperId, it);
+          }
+          for (const prev of existingLocal) {
+            if (!itemMap.has(prev.paperId) && itemMap.size < total) {
+              itemMap.set(prev.paperId, prev);
+            }
+          }
+          persistLocalItems(Array.from(itemMap.values()), {
+            emitChanged: false,
+            totalCount: total,
+          });
+        }
+
         return {
           items,
           totalCount: total,
@@ -227,7 +304,7 @@ export const fetchSavedLiteraturePaginated = async (
         };
       }
     } catch (supaErr) {
-      console.warn('[SavedLiteratureService] Supabase query fallback to local cache:', supaErr);
+      console.warn('[SavedLiteratureService] DB query fallback to local cache:', supaErr);
     }
   }
 
@@ -289,6 +366,75 @@ export const fetchSavedLiteraturePaginated = async (
 };
 
 /**
+ * Background S3 Abstract Hydration (Non-Blocking).
+ * Silently fetches full abstracts from S3 shards for items not yet in IndexedDB cache
+ * and streams updates to the UI via onHydrated.
+ */
+export const hydrateSavedLiteratureAbstractsInBackground = async (
+  items: SavedLiteratureItem[],
+  onHydrated: (patches: Record<string, string>) => void,
+  signal?: AbortSignal
+): Promise<void> => {
+  if (!items.length || signal?.aborted) return;
+
+  const candidates: SavedLiteratureItem[] = [];
+  for (const item of items) {
+    if (!isValidS3AssetKey(item.litJsonId)) continue;
+    try {
+      const cached = await getCachedS3Shard<SavedLiteratureS3ShardPayload>(item.litJsonId!);
+      if (cached?.abstract) continue; // Already cached locally
+    } catch {}
+    candidates.push(item);
+  }
+
+  if (candidates.length === 0 || signal?.aborted) return;
+
+  const collectedPatches: Record<string, string> = {};
+
+  await hydrateManyWithConcurrency(
+    candidates,
+    async (item) => {
+      if (signal?.aborted) return;
+      try {
+        const shard = await readJsonShard<SavedLiteratureS3ShardPayload>({
+          jsonId: item.litJsonId,
+          nodeUrl: item.storageNodeUrl,
+          kind: 'saved_literature',
+          signal,
+        });
+        if (!signal?.aborted && shard?.abstract && shard.abstract !== item.abstract) {
+          collectedPatches[item.paperId] = shard.abstract;
+          onHydrated({ [item.paperId]: shard.abstract });
+        }
+      } catch (err: any) {
+        if (err?.name === 'AbortError') return;
+      }
+    },
+    4
+  );
+
+  // Quietly persist hydrated abstracts into local cache for future instant warm-starts
+  const patchKeys = Object.keys(collectedPatches);
+  if (patchKeys.length > 0 && !signal?.aborted) {
+    const current = getStoredLocalItems();
+    if (current.length > 0) {
+      let modified = false;
+      const next = current.map((entry) => {
+        const fullAbs = collectedPatches[entry.paperId];
+        if (fullAbs && entry.abstract !== fullAbs) {
+          modified = true;
+          return { ...entry, abstract: fullAbs };
+        }
+        return entry;
+      });
+      if (modified) {
+        persistLocalItems(next, { emitChanged: false });
+      }
+    }
+  }
+};
+
+/**
  * Toggle Save / Pin for Literature Item
  */
 export const toggleSaveLiteratureItem = async (
@@ -308,7 +454,8 @@ export const toggleSaveLiteratureItem = async (
     // Remove from saved
     const itemToRemove = current[existingIdx];
     const updated = current.filter((_, idx) => idx !== existingIdx);
-    persistLocalItems(updated);
+    const nextTotal = Math.max(0, getStoredTotalCount(current.length) - 1);
+    persistLocalItems(updated, { emitChanged: true, totalCount: nextTotal });
 
     if (client && itemToRemove.paperId) {
       try {
@@ -368,7 +515,8 @@ export const toggleSaveLiteratureItem = async (
     }
 
     const updated = [newItem, ...current];
-    persistLocalItems(updated);
+    const nextTotal = Math.max(updated.length, getStoredTotalCount(current.length) + 1);
+    persistLocalItems(updated, { emitChanged: true, totalCount: nextTotal });
 
     if (client) {
       try {
@@ -420,7 +568,8 @@ export const deleteSavedLiteratureItem = async (id: string): Promise<boolean> =>
   const updated = current.filter(
     (item) => item.paperId !== id && item.doi !== id
   );
-  persistLocalItems(updated);
+  const nextTotal = Math.max(0, getStoredTotalCount(current.length) - 1);
+  persistLocalItems(updated, { emitChanged: true, totalCount: nextTotal });
 
   const client = getResearchDbClient();
   if (client) {
@@ -453,5 +602,5 @@ export const deleteSavedLiteratureItem = async (id: string): Promise<boolean> =>
  * Get Total Saved Count
  */
 export const getSavedLiteratureCount = (): number => {
-  return getStoredLocalItems().length;
+  return getStoredTotalCount(getStoredLocalItems().length);
 };

@@ -171,12 +171,22 @@ export function getNeonPool(connectionString: string): Pool {
         void oldPool?.end().catch(() => {});
       }
     }
+    const isEdgeWorker =
+      typeof (globalThis as any).WebSocketPair !== 'undefined' ||
+      (typeof navigator !== 'undefined' &&
+        String(navigator.userAgent || '').includes('Cloudflare-Workers'));
+
     pool = new Pool({
       connectionString,
       ssl: { rejectUnauthorized: false },
-      max: 4,
-      idleTimeoutMillis: 20000,
+      max: isEdgeWorker ? 2 : 4,
+      idleTimeoutMillis: isEdgeWorker ? 1000 : 30000,
       connectionTimeoutMillis: 15000,
+      allowExitOnIdle: isEdgeWorker,
+    });
+    pool.on('error', () => {
+      // Prevent unhandled error events from crashing isolate/process on stale Neon sockets
+      neonPools.delete(hash);
     });
     neonPools.set(hash, pool);
   }

@@ -219,6 +219,7 @@ export default async function handler(req: any, res: any) {
       const orderSql = orderClauses.length > 0 ? `ORDER BY ${orderClauses.join(', ')}` : '';
 
       let limitSql = 'LIMIT 1000';
+      let parsedOffset = 0;
       if (body.maybeSingle) {
         limitSql = 'LIMIT 1';
       } else if (
@@ -226,35 +227,54 @@ export default async function handler(req: any, res: any) {
         typeof body.rangeTo === 'number' &&
         body.rangeTo >= body.rangeFrom
       ) {
-        const offset = Math.max(0, Math.floor(body.rangeFrom));
+        parsedOffset = Math.max(0, Math.floor(body.rangeFrom));
         const limit = Math.min(1000, Math.max(1, Math.floor(body.rangeTo - body.rangeFrom + 1)));
-        limitSql = `LIMIT ${limit} OFFSET ${offset}`;
+        limitSql = `LIMIT ${limit} OFFSET ${parsedOffset}`;
       }
 
-      let count: number | null = null;
-      if (body.countExact) {
-        const countRes = await pool.query(
-          `SELECT COUNT(*)::int AS total FROM public.${tableName} ${where.sql}`,
-          params
-        );
-        count = Number(countRes.rows[0]?.total || 0);
-      }
+      const wantExactCount = Boolean(body.countExact) && !body.maybeSingle;
+      const effectiveSelectSql = wantExactCount
+        ? `${selectSql}, COUNT(*) OVER()::int AS __xeenaps_total_count`
+        : selectSql;
 
       const dataRes = await pool.query(
-        `SELECT ${selectSql} FROM public.${tableName} ${where.sql} ${orderSql} ${limitSql}`,
+        `SELECT ${effectiveSelectSql} FROM public.${tableName} ${where.sql} ${orderSql} ${limitSql}`,
         params
       );
 
+      let count: number | null = null;
+      let rows = dataRes.rows;
+
+      if (wantExactCount) {
+        if (rows.length > 0) {
+          count = Number(rows[0].__xeenaps_total_count ?? rows.length);
+          rows = rows.map((r: any) => {
+            const { __xeenaps_total_count: _ignored, ...rest } = r;
+            return rest;
+          });
+        } else if (parsedOffset === 0) {
+          count = 0;
+        } else {
+          const countRes = await pool.query(
+            `SELECT COUNT(*)::int AS total FROM public.${tableName} ${where.sql}`,
+            params
+          );
+          count = Number(countRes.rows[0]?.total || 0);
+        }
+      } else if (body.countExact && body.maybeSingle) {
+        count = rows.length;
+      }
+
       if (body.maybeSingle) {
         return res.status(200).json({
-          data: dataRes.rows[0] || null,
+          data: rows[0] || null,
           count,
           error: null,
         });
       }
 
       return res.status(200).json({
-        data: dataRes.rows,
+        data: rows,
         count,
         error: null,
       });

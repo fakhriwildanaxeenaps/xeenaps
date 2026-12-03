@@ -33,6 +33,7 @@ import {
 import { showXeenapsToast } from '@logic/utils/toastUtils';
 import { CompactDropdown } from '@ui/components/common/FormDropdown';
 import {
+  EVENT_SAVED_LITERATURE_SYNCED,
   getSavedLiteratureIds,
   getSavedLiteratureCount,
   toggleSaveLiteratureItem,
@@ -107,6 +108,17 @@ export const AcademicSearchSandboxMain: React.FC = () => {
   const [savedIds, setSavedIds] = useState<Set<string>>(() => getSavedLiteratureIds());
   const [savedCount, setSavedCount] = useState<number>(() => getSavedLiteratureCount());
   const [pendingAddRef, setPendingAddRef] = useState<LiteratureArticle | null>(null);
+
+  useEffect(() => {
+    const syncSavedState = () => {
+      setSavedIds(getSavedLiteratureIds());
+      setSavedCount(getSavedLiteratureCount());
+    };
+    window.addEventListener(EVENT_SAVED_LITERATURE_SYNCED, syncSavedState);
+    return () => {
+      window.removeEventListener(EVENT_SAVED_LITERATURE_SYNCED, syncSavedState);
+    };
+  }, []);
 
   // Search Mode & Framework States
   const [searchMode, setSearchMode] = useState<SearchModeType>('standard');

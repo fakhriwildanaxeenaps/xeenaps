@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   Search,
   Bookmark,
@@ -19,6 +19,8 @@ import { AcademicSearchField, LiteratureArticle } from '@logic/types';
 import {
   fetchSavedLiteraturePaginated,
   deleteSavedLiteratureItem,
+  getSavedLiteratureWarmCache,
+  hydrateSavedLiteratureAbstractsInBackground,
   SavedLiteratureItem,
 } from '@logic/services/SavedLiteratureService';
 import { showXeenapsToast } from '@logic/utils/toastUtils';
@@ -62,28 +64,48 @@ export const SavedLiteratureView: React.FC<SavedLiteratureViewProps> = ({
 }) => {
   // Filters & State
   const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [searchField, setSearchField] = useState<AcademicSearchField>('all');
   const [yearStart, setYearStart] = useState<string>('');
   const [yearEnd, setYearEnd] = useState<string>('');
+  const [debouncedYearStart, setDebouncedYearStart] = useState<string>('');
+  const [debouncedYearEnd, setDebouncedYearEnd] = useState<string>('');
   const [sortBy, setSortBy] = useState<
     'saved_desc' | 'year_desc' | 'citations_desc' | 'title_asc'
   >('saved_desc');
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(15);
 
+  const initialWarmRef = useRef(demoMode ? { items: [], totalCount: 0 } : getSavedLiteratureWarmCache(15));
+
   // Data & Loading
-  const [items, setItems] = useState<SavedLiteratureItem[]>([]);
-  const [totalCount, setTotalCount] = useState(0);
-  const [isLoading, setIsLoading] = useState(true);
+  const [items, setItems] = useState<SavedLiteratureItem[]>(() => initialWarmRef.current.items);
+  const [totalCount, setTotalCount] = useState(() => initialWarmRef.current.totalCount);
+  const [isLoading, setIsLoading] = useState(() =>
+    demoMode ? true : initialWarmRef.current.items.length === 0
+  );
   const [expandedAbstracts, setExpandedAbstracts] = useState<Record<string, boolean>>({});
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const hasVisibleItemsRef = useRef(initialWarmRef.current.items.length > 0);
+  const bgHydrateAbortRef = useRef<AbortController | null>(null);
 
   // PDF Add to Library Modal State
   const [pendingAddRef, setPendingAddRef] = useState<LiteratureArticle | null>(null);
 
-  // Fetch logic with Anti-Full-Table-Scan Pagination
+  // Debounce text & year filter inputs so rapid typing never spams DB queries
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setDebouncedYearStart(yearStart.trim());
+      setDebouncedYearEnd(yearEnd.trim());
+    }, 220);
+    return () => window.clearTimeout(t);
+  }, [searchInput, yearStart, yearEnd]);
+
+  // Fetch logic with Anti-Full-Table-Scan Pagination + Non-blocking Background S3 Hydration
   const loadSavedItems = useCallback(
-    async (pageToLoad = currentPage) => {
+    async (pageToLoad = currentPage, options?: { silent?: boolean }) => {
       if (demoMode) {
         const q = searchInput.trim().toLowerCase();
         const yMin = yearStart ? parseInt(yearStart, 10) : undefined;
@@ -120,21 +142,53 @@ export const SavedLiteratureView: React.FC<SavedLiteratureViewProps> = ({
         return;
       }
 
-      setIsLoading(true);
+      bgHydrateAbortRef.current?.abort();
+
+      const isDefaultInitialView =
+        pageToLoad === 1 &&
+        !debouncedSearch &&
+        !debouncedYearStart &&
+        !debouncedYearEnd &&
+        sortBy === 'saved_desc';
+
+      const shouldShowSpinner =
+        !options?.silent && !(isDefaultInitialView && hasVisibleItemsRef.current);
+
+      if (shouldShowSpinner) {
+        setIsLoading(true);
+      }
+
       try {
         const response = await fetchSavedLiteraturePaginated({
           page: pageToLoad,
           limit: pageSize,
-          search: searchInput.trim(),
+          search: debouncedSearch,
           searchField,
-          yearStart: yearStart ? parseInt(yearStart, 10) : undefined,
-          yearEnd: yearEnd ? parseInt(yearEnd, 10) : undefined,
+          yearStart: debouncedYearStart ? parseInt(debouncedYearStart, 10) : undefined,
+          yearEnd: debouncedYearEnd ? parseInt(debouncedYearEnd, 10) : undefined,
           sortBy,
         });
 
         setItems(response.items);
         setTotalCount(response.totalCount);
         setCurrentPage(pageToLoad);
+        hasVisibleItemsRef.current = response.items.length > 0;
+
+        // Hydrate full abstracts from S3 lazily in background without blocking list render
+        const controller = new AbortController();
+        bgHydrateAbortRef.current = controller;
+        void hydrateSavedLiteratureAbstractsInBackground(
+          response.items,
+          (patches) => {
+            if (controller.signal.aborted) return;
+            setItems((prev) =>
+              prev.map((it) =>
+                patches[it.paperId] ? { ...it, abstract: patches[it.paperId] } : it
+              )
+            );
+          },
+          controller.signal
+        );
       } catch (err) {
         console.error('[SavedLiteratureView] Error loading saved items:', err);
         showXeenapsToast('error', 'Failed to load saved literature.');
@@ -142,18 +196,43 @@ export const SavedLiteratureView: React.FC<SavedLiteratureViewProps> = ({
         setIsLoading(false);
       }
     },
-    [demoMode, demoItems, currentPage, pageSize, searchInput, searchField, yearStart, yearEnd, sortBy]
+    [
+      demoMode,
+      demoItems,
+      currentPage,
+      pageSize,
+      searchInput,
+      yearStart,
+      yearEnd,
+      debouncedSearch,
+      searchField,
+      debouncedYearStart,
+      debouncedYearEnd,
+      sortBy,
+    ]
   );
 
   useEffect(() => {
     void loadSavedItems(1);
-  }, [demoMode, demoItems, searchInput, searchField, yearStart, yearEnd, sortBy, pageSize]);
+    return () => {
+      bgHydrateAbortRef.current?.abort();
+    };
+  }, [
+    demoMode,
+    demoItems,
+    debouncedSearch,
+    searchField,
+    debouncedYearStart,
+    debouncedYearEnd,
+    sortBy,
+    pageSize,
+  ]);
 
-  // Listen for real-time changes
+  // Listen for real-time mutations
   useEffect(() => {
     if (demoMode) return;
     const handleSavedChanged = () => {
-      void loadSavedItems(currentPage);
+      void loadSavedItems(currentPage, { silent: true });
     };
     window.addEventListener('xeenaps_saved_literature_changed', handleSavedChanged);
     return () => {

@@ -418,15 +418,75 @@ export interface SystemDbConfigStatus {
   lastMigratedAt: string;
 }
 
+const SYSTEM_DB_CONFIG_CACHE_TTL_MS = 300000; // 5 minutes
+let cachedDbConfigRow: {
+  row: Record<string, any> | null;
+  decryptedNeonUri: string;
+  fetchedAt: number;
+} | null = null;
+let inFlightDbConfigFetch: Promise<{
+  row: Record<string, any> | null;
+  decryptedNeonUri: string;
+}> | null = null;
+
+export function invalidateSystemDbConfigCache(): void {
+  cachedDbConfigRow = null;
+  inFlightDbConfigFetch = null;
+}
+
+async function fetchSystemDbConfigCached(): Promise<{
+  row: Record<string, any> | null;
+  decryptedNeonUri: string;
+}> {
+  if (
+    cachedDbConfigRow &&
+    Date.now() - cachedDbConfigRow.fetchedAt < SYSTEM_DB_CONFIG_CACHE_TTL_MS
+  ) {
+    return {
+      row: cachedDbConfigRow.row,
+      decryptedNeonUri: cachedDbConfigRow.decryptedNeonUri,
+    };
+  }
+
+  if (inFlightDbConfigFetch) {
+    return inFlightDbConfigFetch;
+  }
+
+  inFlightDbConfigFetch = (async () => {
+    const res = await supabaseRestRequest(
+      'system_db_config?id=eq.default&select=db_mode,neon_encrypted_uri,neon_iv,neon_auth_tag,neon_host_masked,last_migrated_at&limit=1'
+    ).catch(() => ({ ok: false, status: 500, data: null, errorText: '' }));
+
+    const row = Array.isArray(res.data) ? (res.data[0] || null) : null;
+    const decryptedNeonUri = row?.neon_encrypted_uri
+      ? decryptSecret(
+          String(row.neon_encrypted_uri || ''),
+          String(row.neon_iv || ''),
+          String(row.neon_auth_tag || '')
+        )
+      : '';
+
+    if (res.ok) {
+      cachedDbConfigRow = {
+        row,
+        decryptedNeonUri,
+        fetchedAt: Date.now(),
+      };
+    }
+
+    return { row, decryptedNeonUri };
+  })().finally(() => {
+    inFlightDbConfigFetch = null;
+  });
+
+  return inFlightDbConfigFetch;
+}
+
 export async function getSystemDbConfigStatus(): Promise<SystemDbConfigStatus> {
   const envNeon = String(process.env.NEON_DATABASE_URL || process.env.SECONDARY_DATABASE_URL || '').trim();
   const envHasNeonUrl = Boolean(envNeon);
 
-  const res = await supabaseRestRequest(
-    'system_db_config?id=eq.default&select=db_mode,neon_encrypted_uri,neon_host_masked,last_migrated_at&limit=1'
-  ).catch(() => ({ ok: false, status: 500, data: null, errorText: '' }));
-
-  const row = Array.isArray(res.data) ? res.data[0] : null;
+  const { row } = await fetchSystemDbConfigCached();
   const dbMode = row?.db_mode === 'dual' ? 'dual' : 'single';
   const storedHasUri = Boolean(row?.neon_encrypted_uri);
 
@@ -448,16 +508,6 @@ export async function resolveNeonDatabaseUrl(overrideUri?: string): Promise<stri
   const envNeon = String(process.env.NEON_DATABASE_URL || process.env.SECONDARY_DATABASE_URL || '').trim();
   if (envNeon) return envNeon;
 
-  const res = await supabaseRestRequest(
-    'system_db_config?id=eq.default&select=neon_encrypted_uri,neon_iv,neon_auth_tag&limit=1'
-  ).catch(() => ({ ok: false, status: 500, data: null, errorText: '' }));
-
-  const row = Array.isArray(res.data) ? res.data[0] : null;
-  if (!row?.neon_encrypted_uri) return '';
-
-  return decryptSecret(
-    String(row.neon_encrypted_uri || ''),
-    String(row.neon_iv || ''),
-    String(row.neon_auth_tag || '')
-  );
+  const { decryptedNeonUri } = await fetchSystemDbConfigCached();
+  return decryptedNeonUri;
 }
