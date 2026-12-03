@@ -38,9 +38,15 @@ export const VipAdModal: React.FC<VipAdModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={ad.title || 'Featured Spotlight'}
+      onClick={(e) => {
+        if (e.target === e.currentTarget) {
+          onClose();
+        }
+      }}
     >
       <div
         className="relative w-full max-w-3xl rounded-2xl overflow-hidden shadow-2xl bg-slate-950 z-10"
+        onClick={(e) => e.stopPropagation()}
       >
         <button
           type="button"

@@ -183,6 +183,49 @@ const XeenapsApp: React.FC<XeenapsAppProps> = ({
   const [vipAd, setVipAd] = useState<VipAdItem | null>(null);
   const [showAd, setShowAd] = useState(false);
 
+  const handleCloseAd = useCallback(() => {
+    setShowAd(false);
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('xeenaps_vip_ad_dismissed', 'true');
+      }
+    } catch {}
+  }, []);
+
+  // Fetch VIP Ad ONCE on Mount if not already dismissed in this session
+  useEffect(() => {
+    let active = true;
+
+    const initAd = async () => {
+      try {
+        const isDismissed =
+          typeof sessionStorage !== 'undefined' &&
+          sessionStorage.getItem('xeenaps_vip_ad_dismissed') === 'true';
+
+        if (isDismissed) {
+          if (active) setIsVipAdReady(true);
+          return;
+        }
+
+        const ad = await fetchVipAd();
+        if (active && ad) {
+          setVipAd(ad);
+          setShowAd(true);
+        }
+      } catch (err) {
+        console.warn('[VipAd] Initial fetch warning:', err);
+      } finally {
+        if (active) setIsVipAdReady(true);
+      }
+    };
+
+    void initAd();
+
+    return () => {
+      active = false;
+    };
+  }, []);
+
   const loadDashboardData = useCallback(async (showSpinner = true) => {
     if (dashboardFetchingRef.current) return;
     dashboardFetchingRef.current = true;
@@ -258,22 +301,6 @@ const XeenapsApp: React.FC<XeenapsAppProps> = ({
     executePingHeartbeat('CLIENT_HEARTBEAT').catch(err => {
       console.warn('[KeepAlive] Passive client heartbeat warning:', err);
     });
-
-    // Fetch VIP Ad on Mount
-    const initAd = async () => {
-      try {
-        const ad = await fetchVipAd();
-        if (ad) {
-          setVipAd(ad);
-          setShowAd(true);
-        }
-      } catch (err) {
-        console.warn('[VipAd] Initial fetch warning:', err);
-      } finally {
-        setIsVipAdReady(true);
-      }
-    };
-    void initAd();
 
     // Ensure Supabase client is ready (handles runtime env from Cloudflare / Serverless)
     void ensureSupabaseClient().then((client) => {
@@ -441,36 +468,12 @@ const XeenapsApp: React.FC<XeenapsAppProps> = ({
     };
   }, []);
 
-  useEffect(() => {
-    const forceCloseSidebar = () => {
-      setIsMobileSidebarOpen(false);
-    };
-
-    const handleReentry = () => {
-      if (document.visibilityState === 'visible') {
-        forceCloseSidebar();
-      }
-    };
-
-    window.addEventListener('visibilitychange', handleReentry);
-    window.addEventListener('pageshow', handleReentry);
-    window.addEventListener('focus', handleReentry);
-    window.addEventListener('blur', forceCloseSidebar); 
-    
-    return () => {
-      window.removeEventListener('visibilitychange', handleReentry);
-      window.removeEventListener('pageshow', handleReentry);
-      window.removeEventListener('focus', handleReentry);
-      window.removeEventListener('blur', forceCloseSidebar);
-    };
-  }, []);
-
   return (
     <>
       <ScrollToTop />
       {/* VIP ADS MODAL (appears after GlobalStartupLoader finishes >= 3 loops) */}
       {isStartupComplete && showAd && vipAd && (
-        <VipAdModal data={vipAd} onClose={() => setShowAd(false)} />
+        <VipAdModal data={vipAd} onClose={handleCloseAd} />
       )}
       
       <LayoutWrapper

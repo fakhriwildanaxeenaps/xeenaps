@@ -182,8 +182,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
   return (
     <aside
       className={`fixed lg:sticky top-0 left-0 h-dvh z-50 transition-all duration-500 ease-in-out shrink-0 ${
-        isDesktopExpanded ? UI_TOKENS.sidebar.containerWidth : 'w-0'
-      } ${isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'}`}
+        UI_TOKENS.sidebar.containerWidth
+      } ${isDesktopExpanded ? 'lg:w-52' : 'lg:w-0'} ${
+        isMobileOpen ? 'translate-x-0' : '-translate-x-full lg:translate-x-0'
+      }`}
     >
       {/* Sliding Sidebar Container */}
       <div

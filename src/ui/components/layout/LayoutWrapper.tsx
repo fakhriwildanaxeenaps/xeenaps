@@ -37,13 +37,10 @@ export const LayoutWrapper: React.FC<LayoutWrapperProps> = ({
   const setMobileOpen = setControlledOpen || setInternalOpen;
 
   useEffect(() => {
-    const forceCloseSidebar = () => {
-      setMobileOpen(false);
-    };
-
-    const handleReentry = () => {
-      if (document.visibilityState === 'visible') {
-        forceCloseSidebar();
+    // Automatically close mobile drawer if screen is resized to desktop breakpoint
+    const handleResize = () => {
+      if (window.innerWidth >= 1024) {
+        setMobileOpen(false);
       }
     };
 
@@ -56,17 +53,11 @@ export const LayoutWrapper: React.FC<LayoutWrapperProps> = ({
       }
     };
 
-    window.addEventListener('visibilitychange', handleReentry);
-    window.addEventListener('pageshow', handleReentry);
-    window.addEventListener('focus', handleReentry);
-    window.addEventListener('blur', forceCloseSidebar);
+    window.addEventListener('resize', handleResize, { passive: true });
     window.addEventListener('xeenaps-tour-ui-control', handleTourControl);
 
     return () => {
-      window.removeEventListener('visibilitychange', handleReentry);
-      window.removeEventListener('pageshow', handleReentry);
-      window.removeEventListener('focus', handleReentry);
-      window.removeEventListener('blur', forceCloseSidebar);
+      window.removeEventListener('resize', handleResize);
       window.removeEventListener('xeenaps-tour-ui-control', handleTourControl);
     };
   }, [setMobileOpen]);
