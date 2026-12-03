@@ -46,6 +46,7 @@
     "App.tsx",
     "index.tsx",
     "server.ts",
+    "worker.ts",
     "vite.config.ts"
   ],
   "exclude": [
