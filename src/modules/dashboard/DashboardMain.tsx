@@ -221,10 +221,10 @@ const DashboardMain: React.FC<DashboardMainProps> = ({
       {/* Top Bar & Quick Actions */}
       <section
         className={`flex ${
-          isMobile ? 'flex-nowrap' : 'flex-wrap lg:flex-nowrap'
+          isMobile ? 'flex-nowrap' : 'flex-wrap'
         } items-center justify-between gap-2.5 sm:gap-3 pb-3 border-b border-slate-100`}
       >
-        <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 min-w-0">
+        <div className="flex flex-col sm:flex-row sm:items-center gap-0.5 sm:gap-2.5 min-w-0 sm:shrink-0">
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="text-xl sm:text-2xl font-extrabold text-primary tracking-tight truncate">
               Dashboard

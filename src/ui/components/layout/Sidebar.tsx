@@ -201,7 +201,11 @@ export const Sidebar: React.FC<SidebarProps> = ({
           title={isDesktopExpanded ? 'Hide Sidebar' : 'Expand Sidebar'}
           aria-label="Toggle Sidebar"
         >
-          {isDesktopExpanded ? <ChevronLeft size={18} /> : <ChevronRight size={18} />}
+          {isDesktopExpanded ? (
+            <ChevronLeft className={UI_TOKENS.sidebar.navIcon} />
+          ) : (
+            <ChevronRight className={UI_TOKENS.sidebar.navIcon} />
+          )}
         </button>
 
         {/* Main Sidebar Panel */}
@@ -246,7 +250,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } ${!hasAccess ? 'opacity-70 hover:opacity-95' : ''}`}
                 >
                   <div className="shrink-0 flex items-center justify-center w-7 group-hover:scale-110 transition-transform duration-300">
-                    <item.icon size={18} strokeWidth={isActive ? 2.5 : 2} />
+                    <item.icon className={UI_TOKENS.sidebar.navIcon} strokeWidth={isActive ? 2.5 : 2} />
                   </div>
                   <div className="ml-2.5 flex-1 min-w-0 flex items-center justify-between gap-1.5 overflow-hidden">
                     <span className="truncate whitespace-nowrap">{item.name}</span>
@@ -277,7 +281,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } ${!hasFindLitAccess ? 'opacity-70 hover:opacity-95' : ''}`}
                 >
                   <div className="shrink-0 flex items-center justify-center w-7 group-hover:scale-110 transition-transform duration-300">
-                    <FileSearch size={18} strokeWidth={isFindLitActive ? 2.5 : 2} />
+                    <FileSearch className={UI_TOKENS.sidebar.navIcon} strokeWidth={isFindLitActive ? 2.5 : 2} />
                   </div>
                   <div className="ml-2.5 flex-1 min-w-0 flex items-center justify-between gap-1.5 overflow-hidden">
                     <span className="truncate whitespace-nowrap">Find Literature</span>
@@ -312,7 +316,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } ${!hasLitRevAccess ? 'opacity-70 hover:opacity-95' : ''}`}
                 >
                   <div className="shrink-0 flex items-center justify-center w-7 group-hover:scale-110 transition-transform duration-300">
-                    <BookOpen size={18} strokeWidth={isLitRevActive ? 2.5 : 2} />
+                    <BookOpen className={UI_TOKENS.sidebar.navIcon} strokeWidth={isLitRevActive ? 2.5 : 2} />
                   </div>
                   <div className="ml-2.5 flex-1 min-w-0 flex items-center justify-between gap-1.5 overflow-hidden">
                     <span className="truncate whitespace-nowrap">Literature Review</span>
@@ -361,7 +365,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   } ${!hasAccess ? 'opacity-70 hover:opacity-95' : ''}`}
                 >
                   <div className="shrink-0 flex items-center justify-center w-7 group-hover:scale-110 transition-transform duration-300">
-                    <item.icon size={18} strokeWidth={isActive ? 2.5 : 2} />
+                    <item.icon className={UI_TOKENS.sidebar.navIcon} strokeWidth={isActive ? 2.5 : 2} />
                   </div>
                   <div className="ml-2.5 flex-1 min-w-0 flex items-center justify-between gap-1.5 overflow-hidden">
                     <span className="truncate whitespace-nowrap">{item.name}</span>
@@ -391,13 +395,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }`}
                   >
                     <div className="shrink-0 flex items-center justify-center w-7 group-hover:scale-110 transition-transform duration-300">
-                      <Activity size={18} strokeWidth={isSandboxActive ? 2.5 : 2} />
+                      <Activity className={UI_TOKENS.sidebar.navIcon} strokeWidth={isSandboxActive ? 2.5 : 2} />
                     </div>
                     <div className="flex-1 ml-2.5 flex items-center justify-between overflow-hidden">
                       <span className="whitespace-nowrap">Sandbox</span>
                       <ChevronDown
-                        size={16}
-                        className={`transition-transform duration-300 ${
+                        className={`${UI_TOKENS.sidebar.navIcon} transition-transform duration-300 ${
                           sandboxMenuOpen ? 'rotate-180' : ''
                         }`}
                       />
@@ -416,7 +419,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <LayoutGrid size={15} className="mr-2 shrink-0" />
+                        <LayoutGrid className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Sandbox Hub</span>
                       </NavLink>
                       <NavLink
@@ -428,7 +431,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Activity size={15} className="mr-2 shrink-0" />
+                        <Activity className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Connection Test</span>
                       </NavLink>
                       <NavLink
@@ -440,7 +443,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <FileText size={15} className="mr-2 shrink-0" />
+                        <FileText className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Extraction Test</span>
                       </NavLink>
                       <NavLink
@@ -452,7 +455,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <BookOpen size={15} className="mr-2 shrink-0" />
+                        <BookOpen className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">PDF Viewer</span>
                       </NavLink>
                       <NavLink
@@ -464,7 +467,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Search size={15} className="mr-2 shrink-0" />
+                        <Search className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Academic Search</span>
                       </NavLink>
                       <NavLink
@@ -476,7 +479,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Youtube size={15} className="mr-2 shrink-0" />
+                        <Youtube className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">YouTube Search</span>
                       </NavLink>
                       <NavLink
@@ -488,7 +491,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <ImageIcon size={15} className="mr-2 shrink-0" />
+                        <ImageIcon className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Image Search</span>
                       </NavLink>
                       <NavLink
@@ -500,7 +503,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Wand2 size={15} className="mr-2 shrink-0 text-amber-600" />
+                        <Wand2 className={`${UI_TOKENS.sidebar.subNavIcon} mr-2 text-amber-600`} />
                         <span className="whitespace-nowrap">Image Generation</span>
                       </NavLink>
                       <NavLink
@@ -512,7 +515,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Languages size={15} className="mr-2 shrink-0" />
+                        <Languages className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Translation Test</span>
                       </NavLink>
                       <NavLink
@@ -524,7 +527,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Layers size={15} className="mr-2 shrink-0" />
+                        <Layers className={`${UI_TOKENS.sidebar.subNavIcon} mr-2`} />
                         <span className="whitespace-nowrap">Loader & Skeleton</span>
                       </NavLink>
                     </div>
@@ -543,13 +546,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
                     }`}
                   >
                     <div className="shrink-0 flex items-center justify-center w-7 group-hover:rotate-45 transition-transform duration-500">
-                      <Settings size={18} strokeWidth={isSettingActive ? 2.5 : 2} />
+                      <Settings className={UI_TOKENS.sidebar.navIcon} strokeWidth={isSettingActive ? 2.5 : 2} />
                     </div>
                     <div className="flex-1 ml-2.5 flex items-center justify-between overflow-hidden">
                       <span className="whitespace-nowrap">Setting</span>
                       <ChevronDown
-                        size={16}
-                        className={`transition-transform duration-300 ${
+                        className={`${UI_TOKENS.sidebar.navIcon} transition-transform duration-300 ${
                           settingsMenuOpen ? 'rotate-180' : ''
                         }`}
                       />
@@ -567,7 +569,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <CircleUserRound size={16} className="mr-2 shrink-0" />
+                        <CircleUserRound className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Profile</span>
                       </NavLink>
                       <NavLink
@@ -579,7 +581,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Settings size={16} className="mr-2 shrink-0" />
+                        <Settings className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Control Center</span>
                       </NavLink>
                       <NavLink
@@ -591,7 +593,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Key size={16} className="mr-2 shrink-0" />
+                        <Key className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">API Key</span>
                       </NavLink>
                       <NavLink
@@ -603,7 +605,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Database size={16} className="mr-2 shrink-0" />
+                        <Database className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Database Sync</span>
                       </NavLink>
                       <NavLink
@@ -615,7 +617,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <Bell size={16} className="mr-2 shrink-0" />
+                        <Bell className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Push Notification</span>
                       </NavLink>
                       <NavLink
@@ -627,7 +629,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <HardDrive size={16} className="mr-2 shrink-0" />
+                        <HardDrive className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Storage Nodes</span>
                       </NavLink>
                       <NavLink
@@ -639,7 +641,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                             : UI_TOKENS.sidebar.subNavItemIdle
                         }`}
                       >
-                        <KeyRound size={16} className="mr-2 shrink-0" />
+                        <KeyRound className={`${UI_TOKENS.sidebar.navIcon} mr-2`} />
                         <span className="whitespace-nowrap">Access Mode</span>
                       </NavLink>
                     </div>

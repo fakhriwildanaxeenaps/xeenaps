@@ -1551,10 +1551,14 @@ export const InteractiveOfficeViewer: React.FC<InteractiveOfficeViewerProps> = (
 
   const toggleColorDropdown = () => {
     if (!showColorMenu && colorButtonRef.current) {
+      const base =
+        typeof window !== 'undefined'
+          ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+          : 16;
       const rect = colorButtonRef.current.getBoundingClientRect();
       setColorMenuPos({
-        top: `${rect.bottom + 8}px`,
-        left: `${Math.min(window.innerWidth - 176, Math.max(8, rect.right - 160))}px`,
+        top: `${((rect.bottom + 0.5 * base) / base).toFixed(4)}rem`,
+        left: `${(Math.min(window.innerWidth - 11 * base, Math.max(0.5 * base, rect.right - 10 * base)) / base).toFixed(4)}rem`,
       });
     }
     setShowExportMenu(false);
@@ -1563,10 +1567,14 @@ export const InteractiveOfficeViewer: React.FC<InteractiveOfficeViewerProps> = (
 
   const toggleExportDropdown = () => {
     if (!showExportMenu && exportButtonRef.current) {
+      const base =
+        typeof window !== 'undefined'
+          ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+          : 16;
       const rect = exportButtonRef.current.getBoundingClientRect();
       setExportMenuPos({
-        top: `${rect.bottom + 8}px`,
-        left: `${Math.min(window.innerWidth - 232, Math.max(8, rect.right - 224))}px`,
+        top: `${((rect.bottom + 0.5 * base) / base).toFixed(4)}rem`,
+        left: `${(Math.min(window.innerWidth - 14.5 * base, Math.max(0.5 * base, rect.right - 14 * base)) / base).toFixed(4)}rem`,
       });
     }
     setShowColorMenu(false);

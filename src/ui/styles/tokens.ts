@@ -97,6 +97,8 @@ export const UI_TOKENS = {
     subNavItemBase: 'w-full min-h-11 flex items-center py-2 pl-7 pr-2.5 rounded-lg transition-all text-sm',
     subNavItemActive: 'text-slate-950 bg-secondary/20 font-bold',
     subNavItemIdle: 'text-slate-900 hover:text-slate-950 hover:bg-secondary/10 font-medium',
+    navIcon: 'w-4 h-4 shrink-0',
+    subNavIcon: 'w-3.5 h-3.5 shrink-0',
   },
 
   header: {

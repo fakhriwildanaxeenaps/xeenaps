@@ -246,13 +246,19 @@ export const ElegantTooltip: React.FC<{
 
   const updatePosition = () => {
     if (!triggerRef.current) return;
+    const rootFontSize =
+      typeof window !== 'undefined'
+        ? parseFloat(window.getComputedStyle(document.documentElement).fontSize) || 16
+        : 16;
     const rect = triggerRef.current.getBoundingClientRect();
-    const placeBelow = rect.top < 70;
+    const placeBelow = rect.top < 4.375 * rootFontSize;
     const centerX = rect.left + rect.width / 2;
-    const safeLeft = Math.max(140, Math.min(window.innerWidth - 140, centerX));
+    const safeEdge = 8.75 * rootFontSize;
+    const safeLeft = Math.max(safeEdge, Math.min(window.innerWidth - safeEdge, centerX));
+    const verticalGap = 0.375 * rootFontSize;
 
     setCoords({
-      top: placeBelow ? rect.bottom + 6 : rect.top - 6,
+      top: placeBelow ? rect.bottom + verticalGap : rect.top - verticalGap,
       left: safeLeft,
       placeBelow
     });

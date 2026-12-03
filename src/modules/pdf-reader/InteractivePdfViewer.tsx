@@ -2788,11 +2788,13 @@ export const InteractivePdfViewer: React.FC<InteractivePdfViewerProps> = ({
     }
   };
 
+  const getRootFontSize = () =>
+    typeof window !== 'undefined'
+      ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
+      : 16;
+
   const pxToRem = (pxVal: number) => {
-    const base =
-      typeof window !== 'undefined'
-        ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
-        : 16;
+    const base = getRootFontSize();
     return `${pxVal / base}rem`;
   };
 
@@ -2807,10 +2809,11 @@ export const InteractivePdfViewer: React.FC<InteractivePdfViewerProps> = ({
     if (tool === 'draw') {
       const nextOpen = activeTool === 'draw' ? !showStrokeMenu : true;
       if (nextOpen && strokeButtonRef.current) {
+        const base = getRootFontSize();
         const rect = strokeButtonRef.current.getBoundingClientRect();
         setStrokeMenuPos({
-          top: pxToRem(rect.bottom + 6),
-          left: pxToRem(Math.max(8, Math.min(window.innerWidth - 184, rect.left)))
+          top: pxToRem(rect.bottom + 0.375 * base),
+          left: pxToRem(Math.max(0.5 * base, Math.min(window.innerWidth - 11.5 * base, rect.left)))
         });
       }
       setShowStrokeMenu(nextOpen);
@@ -2822,10 +2825,11 @@ export const InteractivePdfViewer: React.FC<InteractivePdfViewerProps> = ({
   const toggleColorDropdown = () => {
     const nextOpen = !showColorMenu;
     if (nextOpen && colorButtonRef.current) {
+      const base = getRootFontSize();
       const rect = colorButtonRef.current.getBoundingClientRect();
       setColorMenuPos({
-        top: pxToRem(rect.bottom + 6),
-        left: pxToRem(Math.max(8, Math.min(window.innerWidth - 168, rect.right - 160)))
+        top: pxToRem(rect.bottom + 0.375 * base),
+        left: pxToRem(Math.max(0.5 * base, Math.min(window.innerWidth - 10.5 * base, rect.right - 10 * base)))
       });
     }
     setShowColorMenu(nextOpen);
@@ -2836,10 +2840,11 @@ export const InteractivePdfViewer: React.FC<InteractivePdfViewerProps> = ({
   const toggleExportDropdown = () => {
     const nextOpen = !showExportMenu;
     if (nextOpen && exportButtonRef.current) {
+      const base = getRootFontSize();
       const rect = exportButtonRef.current.getBoundingClientRect();
       setExportMenuPos({
-        top: pxToRem(rect.bottom + 6),
-        left: pxToRem(Math.max(8, Math.min(window.innerWidth - 224, rect.right - 216)))
+        top: pxToRem(rect.bottom + 0.375 * base),
+        left: pxToRem(Math.max(0.5 * base, Math.min(window.innerWidth - 14.5 * base, rect.right - 14 * base)))
       });
     }
     setShowExportMenu(nextOpen);
