@@ -10,6 +10,10 @@ import { useRouteTourStarter } from '@logic/hooks/useRouteTourStarter';
 import { useUnsavedChangesGuard } from '@logic/hooks/useUnsavedChangesGuard';
 import { showXeenapsToast } from '@logic/utils/toastUtils';
 import {
+  getConflictingProtocolKeywords,
+  normalizeKeywordList,
+} from '@logic/utils/reviewHighlightUtils';
+import {
   FormPageContainer,
   FormStickyHeader,
   FormContentArea,
@@ -17,6 +21,7 @@ import {
   FormDropdown,
   FormInput,
   FormTextarea,
+  FormTagInput,
 } from '@ui/components/common/FormComponents';
 import { StandardButton } from '@ui/components/common/ButtonComponents';
 import ModuleTourHubModal from '@ui/components/common/ModuleTourHubModal';
@@ -190,8 +195,8 @@ export const ReviewProjectFormPage: React.FC = () => {
         centralQuestion: form.centralQuestion.trim(),
         inclusionCriteria: form.inclusionCriteria.trim(),
         exclusionCriteria: form.exclusionCriteria.trim(),
-        includeKeywords: form.includeKeywords,
-        excludeKeywords: form.excludeKeywords,
+        includeKeywords: normalizeKeywordList(form.includeKeywords),
+        excludeKeywords: normalizeKeywordList(form.excludeKeywords),
         citationStyle: form.citationStyle,
         reviewJsonId: initialProject?.reviewJsonId || '',
         corpusJsonId: initialProject?.corpusJsonId || '',
@@ -435,57 +440,53 @@ export const ReviewProjectFormPage: React.FC = () => {
               data-tour="review-form-keywords"
               className="md:col-span-2 grid grid-cols-1 md:grid-cols-2 gap-5"
             >
-              <FormField label="Include Highlighter Keywords">
-                <FormDropdown
-                  value=""
-                  onChange={() => {}}
-                  multiValues={form.includeKeywords}
-                  onAddMulti={(kw) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      includeKeywords: prev.includeKeywords.includes(kw)
-                        ? prev.includeKeywords
-                        : [...prev.includeKeywords, kw],
-                    }))
-                  }
-                  onRemoveMulti={(kw) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      includeKeywords: prev.includeKeywords.filter((item) => item !== kw),
-                    }))
-                  }
-                  options={[]}
-                  allowCustom={true}
-                  isMulti={true}
-                  placeholder="Type keyword and press Enter..."
-                />
-              </FormField>
+              {(() => {
+                const conflictKeys = getConflictingProtocolKeywords(
+                  form.includeKeywords,
+                  form.excludeKeywords
+                );
+                return (
+                  <>
+                    <FormField label="Include Highlighter Keywords">
+                      <FormTagInput
+                        values={form.includeKeywords}
+                        onChange={(next) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            includeKeywords: next,
+                          }))
+                        }
+                        tone="include"
+                        conflictKeys={conflictKeys}
+                        placeholder="Type keyword and press Enter..."
+                        ariaLabel="Include Highlighter Keywords"
+                      />
+                    </FormField>
 
-              <FormField label="Exclude Highlighter Keywords">
-                <FormDropdown
-                  value=""
-                  onChange={() => {}}
-                  multiValues={form.excludeKeywords}
-                  onAddMulti={(kw) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      excludeKeywords: prev.excludeKeywords.includes(kw)
-                        ? prev.excludeKeywords
-                        : [...prev.excludeKeywords, kw],
-                    }))
-                  }
-                  onRemoveMulti={(kw) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      excludeKeywords: prev.excludeKeywords.filter((item) => item !== kw),
-                    }))
-                  }
-                  options={[]}
-                  allowCustom={true}
-                  isMulti={true}
-                  placeholder="Type keyword and press Enter..."
-                />
-              </FormField>
+                    <FormField label="Exclude Highlighter Keywords">
+                      <FormTagInput
+                        values={form.excludeKeywords}
+                        onChange={(next) =>
+                          setForm((prev) => ({
+                            ...prev,
+                            excludeKeywords: next,
+                          }))
+                        }
+                        tone="exclude"
+                        conflictKeys={conflictKeys}
+                        placeholder="Type keyword and press Enter..."
+                        ariaLabel="Exclude Highlighter Keywords"
+                      />
+                    </FormField>
+
+                    {conflictKeys.size > 0 && (
+                      <div className="md:col-span-2 px-3 py-2 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800">
+                        Keyword overlap detected ({Array.from(conflictKeys).join(', ')}): highlighted in amber during screening so Exclude signals are never hidden.
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
             </div>
           </div>
 

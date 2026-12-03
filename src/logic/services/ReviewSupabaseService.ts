@@ -290,6 +290,28 @@ export const upsertReviewProjectToSupabase = async (project: ReviewProject): Pro
   const client = getResearchDbClient();
   if (!client) return false;
   const audit = nowAudit();
+
+  let reviewJsonId = project.reviewJsonId || '';
+  let corpusJsonId = project.corpusJsonId || '';
+  let storageNodeUrl = project.storageNodeUrl || '';
+
+  if (project.id && (!reviewJsonId || !corpusJsonId || !storageNodeUrl)) {
+    try {
+      const { data: existingPtr } = await client
+        .from('review_projects')
+        .select('review_json_id,corpus_json_id,storage_node_url')
+        .eq('id', project.id)
+        .maybeSingle();
+      if (existingPtr) {
+        if (!reviewJsonId) reviewJsonId = String((existingPtr as any).review_json_id || '');
+        if (!corpusJsonId) corpusJsonId = String((existingPtr as any).corpus_json_id || '');
+        if (!storageNodeUrl) storageNodeUrl = String((existingPtr as any).storage_node_url || '');
+      }
+    } catch {
+      // Non-fatal fallback on pre-migration schema
+    }
+  }
+
   const payload: Record<string, any> = {
     id: project.id,
     title: project.title || '',
@@ -303,9 +325,9 @@ export const upsertReviewProjectToSupabase = async (project: ReviewProject): Pro
     exclude_keywords: project.excludeKeywords || [],
     citation_style: normalizeProjectCitationStyle(project.citationStyle),
     status: project.status || 'Screening',
-    review_json_id: project.reviewJsonId || '',
-    corpus_json_id: project.corpusJsonId || '',
-    storage_node_url: project.storageNodeUrl || '',
+    review_json_id: reviewJsonId,
+    corpus_json_id: corpusJsonId,
+    storage_node_url: storageNodeUrl,
     is_favorite: Boolean(project.isFavorite),
     created_datetime: project.createdAt || audit.created_datetime,
     updated_datetime: audit.updated_datetime,
@@ -320,6 +342,37 @@ export const upsertReviewProjectToSupabase = async (project: ReviewProject): Pro
   const { error } = await upsertRowsWithColumnFallback(client, 'review_projects', payload, 'id');
   if (error) {
     console.error('[ReviewSupabaseService] upsertReviewProject error:', error.message);
+    return false;
+  }
+  return true;
+};
+
+export const patchReviewProjectProtocolInSupabase = async (
+  projectId: string,
+  patch: {
+    inclusionCriteria?: string;
+    exclusionCriteria?: string;
+    includeKeywords?: string[];
+    excludeKeywords?: string[];
+  }
+): Promise<boolean> => {
+  const client = getResearchDbClient();
+  if (!client || !projectId) return false;
+  const audit = nowAudit();
+  const payload: Record<string, any> = {
+    updated_at: audit.updated_at,
+    updated_by: audit.updated_by,
+    updated_timezone: audit.updated_timezone,
+    updated_datetime: audit.updated_datetime,
+  };
+  if (patch.inclusionCriteria !== undefined) payload.inclusion_criteria = patch.inclusionCriteria;
+  if (patch.exclusionCriteria !== undefined) payload.exclusion_criteria = patch.exclusionCriteria;
+  if (patch.includeKeywords !== undefined) payload.include_keywords = patch.includeKeywords;
+  if (patch.excludeKeywords !== undefined) payload.exclude_keywords = patch.excludeKeywords;
+
+  const { error } = await client.from('review_projects').update(payload).eq('id', projectId);
+  if (error) {
+    console.error('[ReviewSupabaseService] patchReviewProjectProtocol error:', error.message);
     return false;
   }
   return true;

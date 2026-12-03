@@ -19,6 +19,7 @@ import {
   fetchReviewThemesFromSupabase,
   fetchStudyCardsByIdsFromSupabase,
   patchReviewItemInSupabase,
+  patchReviewProjectProtocolInSupabase,
   upsertReviewItemsBatchToSupabase,
   upsertReviewProjectToSupabase,
   upsertReviewThemesBatchToSupabase,
@@ -42,6 +43,7 @@ import {
 export const listReviewProjects = fetchReviewProjectsPaginatedFromSupabase;
 export const getReviewProjectById = fetchReviewProjectByIdFromSupabase;
 export const saveReviewProject = upsertReviewProjectToSupabase;
+export const updateReviewProjectProtocol = patchReviewProjectProtocolInSupabase;
 export const removeReviewProject = deleteReviewProjectFromSupabase;
 
 export const loadReviewWorkspaceData = async (projectId: string): Promise<{

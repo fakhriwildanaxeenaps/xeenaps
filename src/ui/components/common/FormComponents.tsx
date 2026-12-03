@@ -148,3 +148,5 @@ export { CompactDropdown, FormDropdown } from './FormDropdown';
 export type { CompactDropdownProps, DropdownOption, FormDropdownProps } from './FormDropdown';
 export { FormAutoTextarea } from './FormAutoTextarea';
 export type { FormAutoTextareaProps } from './FormAutoTextarea';
+export { FormTagInput } from './FormTagInput';
+export type { FormTagInputProps } from './FormTagInput';

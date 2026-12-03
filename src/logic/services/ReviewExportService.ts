@@ -152,6 +152,12 @@ export const exportReviewMatrixWorkbook = (
   XLSX.utils.book_append_sheet(wb, screeningWs, 'Screening Log');
 
   const prismaRows = [
+    ...(project.inclusionCriteria
+      ? [{ Metric: 'Inclusion Criteria', Count: project.inclusionCriteria as unknown as number }]
+      : []),
+    ...(project.exclusionCriteria
+      ? [{ Metric: 'Exclusion Criteria', Count: project.exclusionCriteria as unknown as number }]
+      : []),
     { Metric: 'Total Identified', Count: prisma.totalIdentified },
     { Metric: 'Duplicates Flagged', Count: prisma.duplicatesFlagged },
     { Metric: 'Screened', Count: prisma.screenedCount },
@@ -213,6 +219,8 @@ export const exportReviewBlueprintMarkdown = async (
     `# ${project.title}`,
     `**Review Type:** ${project.reviewType} Review | **Citation Style:** ${project.citationStyle.toUpperCase()}`,
     project.centralQuestion ? `**Central Research Question:** ${project.centralQuestion}` : '',
+    project.inclusionCriteria ? `**Inclusion Criteria:** ${project.inclusionCriteria}` : '',
+    project.exclusionCriteria ? `**Exclusion Criteria:** ${project.exclusionCriteria}` : '',
     '',
     '## 1. PRISMA Screening Summary',
     `- Total Identified: ${prisma.totalIdentified}`,
@@ -288,6 +296,12 @@ export const exportReviewBlueprintDocx = async (
     },
     ...(project.centralQuestion
       ? [{ text: `Central Focus: ${project.centralQuestion}`, sizeHalfPt: 22 }]
+      : []),
+    ...(project.inclusionCriteria
+      ? [{ text: `Inclusion Criteria: ${project.inclusionCriteria}`, sizeHalfPt: 20 }]
+      : []),
+    ...(project.exclusionCriteria
+      ? [{ text: `Exclusion Criteria: ${project.exclusionCriteria}`, sizeHalfPt: 20 }]
       : []),
     { text: '1. PRISMA Screening Audit', bold: true, sizeHalfPt: 26 },
     {
@@ -445,7 +459,9 @@ export const exportReviewBlueprintPdf = async (
 
   drawWrapped(project.title, 16, true, 4);
   drawWrapped(`${project.reviewType} Review Blueprint | Style: ${project.citationStyle.toUpperCase()}`, 10, false, 8);
-  if (project.centralQuestion) drawWrapped(`Focus: ${project.centralQuestion}`, 10, false, 10);
+  if (project.centralQuestion) drawWrapped(`Focus: ${project.centralQuestion}`, 10, false, 6);
+  if (project.inclusionCriteria) drawWrapped(`Inclusion Criteria: ${project.inclusionCriteria}`, 9.5, false, 4);
+  if (project.exclusionCriteria) drawWrapped(`Exclusion Criteria: ${project.exclusionCriteria}`, 9.5, false, 8);
 
   drawWrapped('1. PRISMA Screening Summary', 12, true, 4);
   drawWrapped(

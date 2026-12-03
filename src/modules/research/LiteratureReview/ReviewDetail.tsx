@@ -61,6 +61,9 @@ const serializeItemForDirtyCheck = (item: ReviewScreeningItem): string =>
     libraryItemId: item.libraryItemId || '',
     pdfEligibility: item.pdfEligibility,
     title: item.title,
+    abstract: item.abstract || '',
+    keywords: item.keywords || [],
+    customTags: item.customTags || [],
     screeningStatus: item.screeningStatus,
     exclusionReason: item.exclusionReason || '',
     isDuplicate: Boolean(item.isDuplicate),
@@ -411,6 +414,21 @@ export const ReviewDetail: React.FC<ReviewDetailProps> = () => {
                 ...item,
                 libraryItemId: libItem.id,
                 pdfEligibility: eligibility,
+                abstract: item.abstract?.trim() ? item.abstract : (libItem.abstract || ''),
+                keywords:
+                  item.keywords && item.keywords.length > 0
+                    ? item.keywords
+                    : (libItem.tags?.keywords || []),
+                doi: item.doi || libItem.doi || '',
+                pmid: item.pmid || libItem.pmid || '',
+                arxivId: item.arxivId || libItem.arxivId || '',
+                url: item.url || libItem.url || '',
+                journalName: item.journalName || libItem.journalName || libItem.publisher || '',
+                year: item.year || libItem.year || '',
+                authors:
+                  item.authors && item.authors.length > 0
+                    ? item.authors
+                    : (libItem.authors || []),
                 updatedAt: nowIso,
               }
             : item
@@ -603,7 +621,9 @@ export const ReviewDetail: React.FC<ReviewDetailProps> = () => {
         <ReviewScreeningTab
           project={project}
           items={items}
+          isDemoMode={isDemoMode}
           onUpdateItems={setItems}
+          onProjectUpdated={setProject}
           onOpenLibraryPicker={() => setIsLibraryPickerOpen(true)}
           onOpenImportModal={() => setIsImportModalOpen(true)}
           onOpenAttachPdf={(item) => setAttachPdfTarget(item)}

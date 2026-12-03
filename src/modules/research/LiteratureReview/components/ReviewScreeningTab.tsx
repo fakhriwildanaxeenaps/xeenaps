@@ -10,6 +10,7 @@ import {
   Trash2,
   Search,
   ChevronDown,
+  Star,
 } from 'lucide-react';
 import {
   ReviewProject,
@@ -20,6 +21,14 @@ import {
   computePrismaStats,
   detectDuplicateReviewItems,
 } from '@logic/utils/reviewCitationFileParser';
+import {
+  analyzeItemKeywordHits,
+  buildSingleKeywordRegex,
+  getItemSearchableText,
+  KeywordMatchSummary,
+} from '@logic/utils/reviewHighlightUtils';
+import { buildExclusionReasonOptions } from '@logic/utils/reviewCriteriaUtils';
+import { computeLocalRelevanceRatings } from '@logic/utils/reviewRelevanceScorer';
 import { showXeenapsDeleteConfirm } from '@logic/utils/confirmUtils';
 import { showXeenapsToast } from '@logic/utils/toastUtils';
 import {
@@ -28,80 +37,31 @@ import {
   FormTextarea,
 } from '@ui/components/common/FormComponents';
 import { StandardButton } from '@ui/components/common/ButtonComponents';
+import ReviewExclusionReasonSelect from './ReviewExclusionReasonSelect';
+import ReviewHighlightedText from './ReviewHighlightedText';
+import ReviewScreeningProtocolBar from './ReviewScreeningProtocolBar';
 
 interface ReviewScreeningTabProps {
   project: ReviewProject;
   items: ReviewScreeningItem[];
+  isDemoMode?: boolean;
   onUpdateItems: (
     updater: (prev: ReviewScreeningItem[]) => ReviewScreeningItem[]
   ) => void;
+  onProjectUpdated?: (updated: ReviewProject) => void;
   onOpenLibraryPicker: () => void;
   onOpenImportModal: () => void;
   onOpenAttachPdf: (item: ReviewScreeningItem) => void;
 }
 
-const EXCLUSION_REASONS = [
-  { value: 'Wrong Population', label: 'Wrong Population' },
-  { value: 'Wrong Intervention / Exposure', label: 'Wrong Intervention / Exposure' },
-  { value: 'Wrong Outcome', label: 'Wrong Outcome' },
-  { value: 'Wrong Study Design', label: 'Wrong Study Design' },
-  { value: 'Duplicate Record', label: 'Duplicate Record' },
-  { value: 'Non-Empirical / Editorial', label: 'Non-Empirical / Editorial' },
-  { value: 'No Full Text Available', label: 'No Full Text Available' },
-  { value: 'Out of Timeframe / Language', label: 'Out of Timeframe / Language' },
-];
-
 const SCREENING_PAGE_SIZE = 25;
-
-const renderHighlightedText = (
-  text: string,
-  includeKeywords: string[],
-  excludeKeywords: string[]
-): React.ReactNode => {
-  if (!text) return null;
-  const incClean = includeKeywords.map((k) => k.trim()).filter(Boolean);
-  const excClean = excludeKeywords.map((k) => k.trim()).filter(Boolean);
-  const allTerms = [...incClean, ...excClean];
-  if (allTerms.length === 0) return text;
-
-  const escaped = allTerms
-    .sort((a, b) => b.length - a.length)
-    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-  const regex = new RegExp(`(${escaped.join('|')})`, 'gi');
-  const incSet = new Set(incClean.map((k) => k.toLowerCase()));
-  const excSet = new Set(excClean.map((k) => k.toLowerCase()));
-
-  const parts = text.split(regex);
-  return parts.map((part, idx) => {
-    const lower = part.toLowerCase();
-    if (incSet.has(lower)) {
-      return (
-        <mark
-          key={idx}
-          className="px-1 rounded bg-emerald-100 text-emerald-900 font-semibold"
-        >
-          {part}
-        </mark>
-      );
-    }
-    if (excSet.has(lower)) {
-      return (
-        <mark
-          key={idx}
-          className="px-1 rounded bg-rose-100 text-rose-900 font-semibold"
-        >
-          {part}
-        </mark>
-      );
-    }
-    return <React.Fragment key={idx}>{part}</React.Fragment>;
-  });
-};
 
 export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
   project,
   items,
+  isDemoMode = false,
   onUpdateItems,
+  onProjectUpdated,
   onOpenLibraryPicker,
   onOpenImportModal,
   onOpenAttachPdf,
@@ -109,6 +69,9 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('All');
   const [eligibilityFilter, setEligibilityFilter] = useState<string>('All');
+  const [signalFilter, setSignalFilter] = useState<string>('All');
+  const [activeKeywordFacet, setActiveKeywordFacet] = useState<string>('');
+  const [sortBy, setSortBy] = useState<string>('default');
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [expandedNotesId, setExpandedNotesId] = useState<string | null>(null);
@@ -116,9 +79,30 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
 
   const prisma = useMemo(() => computePrismaStats(items), [items]);
 
+  const exclusionReasonOptions = useMemo(
+    () => buildExclusionReasonOptions(project.exclusionCriteria),
+    [project.exclusionCriteria]
+  );
+
+  const keywordHitsById = useMemo(() => {
+    const inc = project.includeKeywords || [];
+    const exc = project.excludeKeywords || [];
+    const map = new Map<string, KeywordMatchSummary>();
+    for (const item of items) {
+      map.set(item.id, analyzeItemKeywordHits(item, inc, exc));
+    }
+    return map;
+  }, [items, project.includeKeywords, project.excludeKeywords]);
+
+  const relevanceModel = useMemo(() => computeLocalRelevanceRatings(items), [items]);
+
   const filteredItems = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return items.filter((item) => {
+    const facetRegex = activeKeywordFacet
+      ? buildSingleKeywordRegex(activeKeywordFacet)
+      : null;
+
+    const matched = items.filter((item) => {
       if (statusFilter !== 'All' && item.screeningStatus !== statusFilter) return false;
       if (eligibilityFilter === 'FullText') {
         if (item.pdfEligibility !== 'upload_pdf' && item.pdfEligibility !== 'gdrive_pdf') {
@@ -129,11 +113,69 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
       } else if (eligibilityFilter === 'Duplicates') {
         if (!item.isDuplicate) return false;
       }
+
+      const hits = keywordHitsById.get(item.id);
+      if (signalFilter === 'HasInclude' && (!hits || hits.includeMatchCount === 0)) {
+        return false;
+      }
+      if (signalFilter === 'HasExclude' && (!hits || hits.excludeMatchCount === 0)) {
+        return false;
+      }
+      if (signalFilter === 'Conflict' && (!hits || hits.conflictHits.length === 0)) {
+        return false;
+      }
+
+      if (facetRegex) {
+        facetRegex.lastIndex = 0;
+        if (!facetRegex.test(getItemSearchableText(item))) return false;
+      }
+
       if (!q) return true;
-      const haystack = `${item.title} ${item.abstract || ''} ${(item.authors || []).join(' ')} ${item.journalName || ''} ${item.year || ''} ${item.doi || ''}`.toLowerCase();
+      const haystack = `${getItemSearchableText(item)} ${(item.authors || []).join(' ')} ${item.journalName || ''} ${item.year || ''} ${item.doi || ''}`.toLowerCase();
       return haystack.includes(q);
     });
-  }, [items, searchQuery, statusFilter, eligibilityFilter]);
+
+    if (sortBy === 'include_desc') {
+      return [...matched].sort(
+        (a, b) =>
+          (keywordHitsById.get(b.id)?.includeMatchCount || 0) -
+          (keywordHitsById.get(a.id)?.includeMatchCount || 0)
+      );
+    }
+    if (sortBy === 'exclude_desc') {
+      return [...matched].sort(
+        (a, b) =>
+          (keywordHitsById.get(b.id)?.excludeMatchCount || 0) -
+          (keywordHitsById.get(a.id)?.excludeMatchCount || 0)
+      );
+    }
+    if (sortBy === 'relevance_desc' && relevanceModel.isReady) {
+      return [...matched].sort(
+        (a, b) =>
+          (relevanceModel.ratingsById.get(b.id)?.score ?? -Infinity) -
+          (relevanceModel.ratingsById.get(a.id)?.score ?? -Infinity)
+      );
+    }
+    if (sortBy === 'relevance_asc' && relevanceModel.isReady) {
+      return [...matched].sort(
+        (a, b) =>
+          (relevanceModel.ratingsById.get(a.id)?.score ?? Infinity) -
+          (relevanceModel.ratingsById.get(b.id)?.score ?? Infinity)
+      );
+    }
+
+    return matched;
+  }, [
+    items,
+    searchQuery,
+    statusFilter,
+    eligibilityFilter,
+    signalFilter,
+    activeKeywordFacet,
+    sortBy,
+    keywordHitsById,
+    relevanceModel,
+  ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredItems.length / SCREENING_PAGE_SIZE));
   const safePage = Math.min(page, totalPages);
@@ -298,6 +340,19 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
         </div>
       </div>
 
+      {/* Criteria Reference & Rayyan-Style Keyword Facets (0 AI) */}
+      <ReviewScreeningProtocolBar
+        project={project}
+        items={items}
+        isDemoMode={isDemoMode}
+        activeKeywordFacet={activeKeywordFacet}
+        onSelectKeywordFacet={(kw) => {
+          setActiveKeywordFacet(kw);
+          setPage(1);
+        }}
+        onProjectUpdated={onProjectUpdated}
+      />
+
       {/* Action & Filter Toolbar */}
       <div
         data-tour="review-screening-toolbar"
@@ -332,13 +387,20 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
             </StandardButton>
           </div>
 
-          <div className="text-xs font-normal tabular-nums text-slate-500">
-            Showing {filteredItems.length} of {items.length} record(s)
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="text-xs font-normal tabular-nums text-slate-500">
+              {relevanceModel.isReady
+                ? 'Local Relevance Rating: Active'
+                : `Relevance Rating: ${relevanceModel.includedCount}/${relevanceModel.minRequiredPerClass} Include · ${relevanceModel.excludedCount}/${relevanceModel.minRequiredPerClass} Exclude`}
+            </span>
+            <div className="text-xs font-normal tabular-nums text-slate-500">
+              Showing {filteredItems.length} of {items.length} record(s)
+            </div>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-12 gap-3">
-          <div className="md:col-span-6 relative">
+          <div className="md:col-span-4 relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <FormInput
               type="text"
@@ -351,7 +413,7 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
               className="pl-10"
             />
           </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <CompactDropdown
               value={statusFilter}
               onChange={(v) => {
@@ -370,7 +432,7 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
               placeholder="Status filter"
             />
           </div>
-          <div className="md:col-span-3">
+          <div className="md:col-span-2">
             <CompactDropdown
               value={eligibilityFilter}
               onChange={(v) => {
@@ -386,6 +448,47 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
               allowCustom={false}
               isMulti={false}
               placeholder="Coverage filter"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <CompactDropdown
+              value={signalFilter}
+              onChange={(v) => {
+                setSignalFilter(String(v || 'All'));
+                setPage(1);
+              }}
+              options={[
+                { value: 'All', label: 'Keywords: All' },
+                { value: 'HasInclude', label: 'Has Include Hits' },
+                { value: 'HasExclude', label: 'Has Exclude Hits' },
+                { value: 'Conflict', label: 'Keyword Conflicts' },
+              ]}
+              allowCustom={false}
+              isMulti={false}
+              placeholder="Keyword signals"
+            />
+          </div>
+          <div className="md:col-span-2">
+            <CompactDropdown
+              value={sortBy}
+              onChange={(v) => {
+                setSortBy(String(v || 'default'));
+                setPage(1);
+              }}
+              options={[
+                { value: 'default', label: 'Sort: Default' },
+                { value: 'include_desc', label: 'Most Include Hits' },
+                { value: 'exclude_desc', label: 'Most Exclude Hits' },
+                ...(relevanceModel.isReady
+                  ? [
+                      { value: 'relevance_desc', label: 'Relevance: High to Low' },
+                      { value: 'relevance_asc', label: 'Relevance: Low to High' },
+                    ]
+                  : []),
+              ]}
+              allowCustom={false}
+              isMulti={false}
+              placeholder="Sort order"
             />
           </div>
         </div>
@@ -411,13 +514,12 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
                 Maybe Selected
               </button>
               <div className="w-52">
-                <CompactDropdown
+                <ReviewExclusionReasonSelect
                   value={bulkReason}
-                  onChange={(v) => setBulkReason(String(v || 'Wrong Study Design'))}
-                  options={EXCLUSION_REASONS}
-                  allowCustom={true}
-                  isMulti={false}
+                  options={exclusionReasonOptions}
+                  fallbackReason="Wrong Study Design"
                   placeholder="Exclusion reason"
+                  onCommit={(reason) => setBulkReason(reason)}
                 />
               </div>
               <button
@@ -472,6 +574,10 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
             const isNoteOpen = expandedNotesId === item.id;
             const hasFullText =
               item.pdfEligibility === 'upload_pdf' || item.pdfEligibility === 'gdrive_pdf';
+            const hits = keywordHitsById.get(item.id);
+            const rating = relevanceModel.isReady
+              ? relevanceModel.ratingsById.get(item.id)
+              : undefined;
 
             return (
               <div
@@ -523,17 +629,44 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
                             Possible Duplicate
                           </span>
                         )}
+                        {hits && hits.includeMatchCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 font-mono tabular-nums font-medium">
+                            +{hits.includeMatchCount} Include hit
+                          </span>
+                        )}
+                        {hits && hits.excludeMatchCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 font-mono tabular-nums font-medium">
+                            -{hits.excludeMatchCount} Exclude hit
+                          </span>
+                        )}
+                        {hits && hits.conflictHits.length > 0 && (
+                          <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-300 font-medium">
+                            Keyword conflict
+                          </span>
+                        )}
+                        {rating && (
+                          <span
+                            title="Local TF-IDF relevance rating based on your Include/Exclude decisions"
+                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-slate-100 text-primary border border-slate-200 font-mono tabular-nums font-medium"
+                          >
+                            <Star className="w-3 h-3 text-amber-500 fill-amber-400 shrink-0" />
+                            <span>{rating.stars}/5</span>
+                            {rating.hasEmptyAbstract && (
+                              <span className="text-slate-500 font-sans">· No abstract</span>
+                            )}
+                          </span>
+                        )}
                         <span className="font-mono font-normal text-slate-400">
                           {item.sourceOrigin}
                         </span>
                       </div>
 
                       <h4 className="text-base font-bold text-primary leading-snug">
-                        {renderHighlightedText(
-                          item.title,
-                          project.includeKeywords || [],
-                          project.excludeKeywords || []
-                        )}
+                        <ReviewHighlightedText
+                          text={item.title}
+                          includeKeywords={project.includeKeywords || []}
+                          excludeKeywords={project.excludeKeywords || []}
+                        />
                       </h4>
 
                       <div className="text-xs text-slate-600">
@@ -595,31 +728,43 @@ export const ReviewScreeningTab: React.FC<ReviewScreeningTabProps> = ({
 
                 {item.abstract && (
                   <p className="text-sm text-slate-700 leading-relaxed bg-slate-50/80 p-3.5 rounded-xl border border-slate-100">
-                    {renderHighlightedText(
-                      item.abstract,
-                      project.includeKeywords || [],
-                      project.excludeKeywords || []
-                    )}
+                    <ReviewHighlightedText
+                      text={item.abstract}
+                      includeKeywords={project.includeKeywords || []}
+                      excludeKeywords={project.excludeKeywords || []}
+                    />
                   </p>
+                )}
+
+                {item.keywords && item.keywords.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {item.keywords.slice(0, 12).map((kw, kwIdx) => (
+                      <span
+                        key={`${item.id}-kw-${kwIdx}`}
+                        className="px-2 py-0.5 rounded-md bg-slate-100 border border-slate-200 text-xs text-slate-700"
+                      >
+                        <ReviewHighlightedText
+                          text={kw}
+                          includeKeywords={project.includeKeywords || []}
+                          excludeKeywords={project.excludeKeywords || []}
+                        />
+                      </span>
+                    ))}
+                  </div>
                 )}
 
                 <div className="flex flex-wrap items-center justify-between gap-2.5 pt-1">
                   <div className="flex flex-wrap items-center gap-2">
                     {item.screeningStatus === 'Exclude' && (
                       <div className="w-60">
-                        <CompactDropdown
+                        <ReviewExclusionReasonSelect
                           value={item.exclusionReason || 'Wrong Study Design'}
-                          onChange={(reason) =>
-                            handleScreenDecision(
-                              item.id,
-                              'Exclude',
-                              String(reason || 'Wrong Study Design')
-                            )
-                          }
-                          options={EXCLUSION_REASONS}
-                          allowCustom={true}
-                          isMulti={false}
+                          options={exclusionReasonOptions}
+                          fallbackReason="Wrong Study Design"
                           placeholder="Exclusion reason"
+                          onCommit={(reason) =>
+                            handleScreenDecision(item.id, 'Exclude', reason)
+                          }
                         />
                       </div>
                     )}
