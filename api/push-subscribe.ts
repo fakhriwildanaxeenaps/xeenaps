@@ -1,5 +1,5 @@
 import crypto from 'crypto';
-import * as webpush from 'web-push';
+import { sendWebPushNotification } from './_utils/webPushClient';
 import {
   applyAuthenticatedCors,
   isRequestAuthenticated,
@@ -303,7 +303,6 @@ export default async function handler(req: any, res: any) {
   }
 
   if (action === 'test') {
-    webpush.setVapidDetails(creds.subject, creds.publicKey, creds.privateKey);
     const subsRes = await supabaseRestRequest(
       'push_subscriptions?endpoint=neq.&select=id,endpoint,p256dh,auth,timezone'
     );
@@ -327,9 +326,10 @@ export default async function handler(req: any, res: any) {
 
     let sent = 0;
     let removed = 0;
+    let lastError = '';
     for (const sub of targets) {
       try {
-        await webpush.sendNotification(
+        await sendWebPushNotification(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
@@ -339,7 +339,12 @@ export default async function handler(req: any, res: any) {
             body: sheetMessage,
             url: '/dashboard',
             tag: `xeenaps-test-push-${Date.now()}`,
-          })
+          }),
+          {
+            subject: creds.subject,
+            publicKey: creds.publicKey,
+            privateKey: creds.privateKey,
+          }
         );
         sent++;
       } catch (err: any) {
@@ -350,7 +355,8 @@ export default async function handler(req: any, res: any) {
             { method: 'DELETE' }
           ).catch(() => {});
         } else {
-          console.error('[api/push-subscribe] Test push error:', err?.message);
+          lastError = String(err?.message || 'Push send failed');
+          console.error('[api/push-subscribe] Test push error:', lastError);
         }
       }
     }
@@ -364,6 +370,8 @@ export default async function handler(req: any, res: any) {
       message:
         sent > 0
           ? `Test notification sent (Tanggal digit ${digit}: "${sheetMessage}") to ${sent} device(s).`
+          : lastError
+          ? `Failed to deliver test notification: ${lastError}`
           : 'Failed to deliver test notification (stale subscription removed if expired).',
     });
   }

@@ -429,12 +429,14 @@ export const upsertLearningSessionToSupabase = async (
     }
 
     if (error) {
-      console.warn('[LibraryLearningSupabaseService] Session upsert fallback:', error.message);
-      return { success: true, savedToDb: false };
+      console.warn('[LibraryLearningSupabaseService] Session upsert failed:', error.message);
+      safeWriteLocalSessions(session.libraryId, currentLocal);
+      return { success: false, savedToDb: false };
     }
     return { success: true, savedToDb: true };
   } catch {
-    return { success: true, savedToDb: false };
+    safeWriteLocalSessions(session.libraryId, currentLocal);
+    return { success: false, savedToDb: false };
   }
 };
 

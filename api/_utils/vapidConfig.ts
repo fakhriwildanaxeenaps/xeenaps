@@ -1,4 +1,4 @@
-import * as webpush from 'web-push';
+import { generateVapidKeysWebCrypto } from './webPushClient';
 import {
   decryptSecret,
   encryptSecret,
@@ -70,7 +70,7 @@ export async function getOrCreateVapidCredentials(): Promise<{
   }
 
   // Generate new VAPID keypair and store encrypted private key in Supabase DB #1
-  const generated = webpush.generateVAPIDKeys();
+  const generated = await generateVapidKeysWebCrypto();
   const enc = encryptSecret(generated.privateKey);
   const nowIso = new Date().toISOString();
 

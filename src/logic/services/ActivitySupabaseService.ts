@@ -12,7 +12,14 @@ import {
   extractMissingSupabaseColumnName,
   isSupabaseColumnMismatchError,
 } from '../utils/supabaseSelectHelper';
-import { deleteJsonShard, readJsonShard, writeJsonShard } from './jsonShardHelper';
+import {
+  commitDeferredShardCleanup,
+  deleteJsonShard,
+  readJsonShard,
+  rollbackNewJsonShard,
+  writeJsonShard,
+  WriteJsonShardResult,
+} from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
 const LOCAL_ACTIVITIES_CACHE_KEY = 'xeenaps_activities_v1_cache';
@@ -475,9 +482,12 @@ export const upsertActivityToSupabase = async (item: ActivityItem): Promise<bool
   let vaultJsonId = previousKey;
   let storageNodeUrl = previousNodeUrl;
   let shardedToS3 = false;
+  let shardRes: WriteJsonShardResult | null = null;
+  let pendingClearKey = '';
+  let pendingClearNodeUrl = '';
 
   if (client && hasHeavyActivityContent(itemToCache)) {
-    const shardRes = await writeJsonShard<ActivityS3ShardPayload>({
+    shardRes = await writeJsonShard<ActivityS3ShardPayload>({
       kind: 'activity',
       prefix: 'act',
       id: itemToCache.id,
@@ -490,6 +500,7 @@ export const upsertActivityToSupabase = async (item: ActivityItem): Promise<bool
       },
       previousKey,
       previousNodeUrl,
+      deferPreviousDelete: true,
     });
     if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
       vaultJsonId = shardRes.jsonId;
@@ -499,7 +510,8 @@ export const upsertActivityToSupabase = async (item: ActivityItem): Promise<bool
       itemToCache.storageNodeUrl = storageNodeUrl;
     }
   } else if (client && isValidS3AssetKey(previousKey)) {
-    await deleteJsonShard(previousKey, previousNodeUrl);
+    pendingClearKey = previousKey;
+    pendingClearNodeUrl = previousNodeUrl;
     vaultJsonId = '';
     storageNodeUrl = '';
     itemToCache.vaultJsonId = '';
@@ -570,13 +582,18 @@ export const upsertActivityToSupabase = async (item: ActivityItem): Promise<bool
     }
 
     if (error) {
-      console.warn('[ActivitySupabaseService] Upsert deferred to local cache:', error.message);
-      return true;
+      console.warn('[ActivitySupabaseService] Upsert failed:', error.message);
+      safeWriteLocalActivities(currentLocal);
+      await rollbackNewJsonShard(shardRes);
+      return false;
     }
+    await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
     return true;
   } catch (err) {
     console.warn('[ActivitySupabaseService] Upsert exception:', err);
-    return true;
+    safeWriteLocalActivities(currentLocal);
+    await rollbackNewJsonShard(shardRes);
+    return false;
   }
 };
 

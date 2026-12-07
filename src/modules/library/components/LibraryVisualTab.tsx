@@ -245,14 +245,39 @@ export const LibraryVisualTab: React.FC<LibraryVisualTabProps> = ({
     }
   };
 
+  const deletePinnedVisualFromS3 = async (targetImg?: GalleryImageItem | null) => {
+    if (
+      !targetImg?.fileId ||
+      targetImg.fileId.startsWith('local_') ||
+      targetImg.fileId.startsWith('err_')
+    ) {
+      return;
+    }
+    await ensureStorageNodesHydrated().catch(() => {});
+    const parsedMeta = parseStorageNodeCell(targetImg.storageNodeUrl);
+    const effectiveNodeId = targetImg.nodeId || parsedMeta.nodeId;
+    const effectiveSize = targetImg.sizeBytes ?? parsedMeta.sizeBytes;
+    const cfg = resolveS3ConfigForFile({
+      nodeId: effectiveNodeId,
+      nodeUrl: parsedMeta.url || targetImg.storageNodeUrl || targetImg.fileId,
+    });
+    await deleteFileFromS3Node(targetImg.fileId, cfg, effectiveSize, effectiveNodeId).catch(
+      () => false
+    );
+  };
+
   // Toggle Pin for candidate
   const handleTogglePin = async (candidate: ImageCandidate | GalleryImageItem) => {
     const exists = pinnedImages.some(
       (img) => img.id === candidate.id || img.url === candidate.url
     );
     let updated: GalleryImageItem[];
+    let removedTargets: GalleryImageItem[] = [];
 
     if (exists) {
+      removedTargets = pinnedImages.filter(
+        (img) => img.id === candidate.id || img.url === candidate.url
+      );
       updated = pinnedImages.filter(
         (img) => img.id !== candidate.id && img.url !== candidate.url
       );
@@ -275,6 +300,9 @@ export const LibraryVisualTab: React.FC<LibraryVisualTabProps> = ({
     }
 
     await onUpdateImages(updated);
+    if (exists && removedTargets.length > 0) {
+      await Promise.allSettled(removedTargets.map((img) => deletePinnedVisualFromS3(img)));
+    }
   };
 
   // Delete an image permanently from gallery
@@ -285,18 +313,7 @@ export const LibraryVisualTab: React.FC<LibraryVisualTabProps> = ({
     const targetImg = pinnedImages.find((img) => img.id === imageId);
     const updated = pinnedImages.filter((img) => img.id !== imageId);
     await onUpdateImages(updated);
-    if (
-      targetImg?.fileId &&
-      !targetImg.fileId.startsWith('local_') &&
-      !targetImg.fileId.startsWith('err_')
-    ) {
-      await ensureStorageNodesHydrated().catch(() => {});
-      const parsedMeta = parseStorageNodeCell(targetImg.storageNodeUrl);
-      const effectiveNodeId = targetImg.nodeId || parsedMeta.nodeId;
-      const effectiveSize = targetImg.sizeBytes ?? parsedMeta.sizeBytes;
-      const cfg = resolveS3ConfigForFile({ nodeId: effectiveNodeId, nodeUrl: parsedMeta.url || targetImg.storageNodeUrl || targetImg.fileId });
-      await deleteFileFromS3Node(targetImg.fileId, cfg, effectiveSize, effectiveNodeId).catch(() => false);
-    }
+    await deletePinnedVisualFromS3(targetImg);
     if (activeLightboxImage?.id === imageId) {
       setActiveLightboxImage(null);
     }

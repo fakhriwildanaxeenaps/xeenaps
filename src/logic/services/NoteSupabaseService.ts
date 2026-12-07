@@ -292,13 +292,15 @@ export const upsertNoteToSupabase = async (
       .upsert(payload, { onConflict: 'id' });
 
     if (error) {
-      console.warn('[NoteSupabaseService] Upsert deferred to local cache:', error.message);
-      return { success: true, savedToDb: false };
+      console.warn('[NoteSupabaseService] Upsert failed:', error.message);
+      safeWriteLocalNotes(currentLocal);
+      return { success: false, savedToDb: false };
     }
     return { success: true, savedToDb: true };
   } catch (err) {
     console.warn('[NoteSupabaseService] Upsert exception:', err);
-    return { success: true, savedToDb: false };
+    safeWriteLocalNotes(currentLocal);
+    return { success: false, savedToDb: false };
   }
 };
 

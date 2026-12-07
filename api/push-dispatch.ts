@@ -1,8 +1,8 @@
-import crypto from 'crypto';
-import * as webpush from 'web-push';
+import { sendWebPushNotification } from './_utils/webPushClient';
 import {
   isRequestAuthenticated,
   supabaseRestRequest,
+  timingSafeStringEqual,
 } from './_utils/serverSecurity';
 import { getOrCreateVapidCredentials } from './_utils/vapidConfig';
 import {
@@ -14,9 +14,7 @@ import {
 
 function timingSafeMatch(provided: string, expected: string): boolean {
   if (!provided || !expected) return false;
-  const a = Buffer.from(provided, 'utf8');
-  const b = Buffer.from(expected, 'utf8');
-  return a.length === b.length && crypto.timingSafeEqual(a, b);
+  return timingSafeStringEqual(provided, expected);
 }
 
 function addDaysToYmd(ymd: string, days: number): string {
@@ -114,7 +112,6 @@ export default async function handler(req: any, res: any) {
   }
 
   const creds = vapidRes.creds;
-  webpush.setVapidDetails(creds.subject, creds.publicKey, creds.privateKey);
 
   // Query DB #1 (Supabase) ONLY — NEVER wake Neon DB #2
   const subsRes = await fetchActiveSubscriptionsWithFallback();
@@ -222,6 +219,7 @@ export default async function handler(req: any, res: any) {
   let dispatchedNotifications = 0;
   let dispatchedDevices = 0;
   let expiredRemoved = 0;
+  const deliveryErrors: string[] = [];
   let lastSummarySnapshot = {
     overdueTodosCount: 0,
     upcomingTodosCount: 0,
@@ -300,12 +298,17 @@ export default async function handler(req: any, res: any) {
 
     for (const payload of payloadsToSend) {
       try {
-        await webpush.sendNotification(
+        await sendWebPushNotification(
           {
             endpoint: sub.endpoint,
             keys: { p256dh: sub.p256dh, auth: sub.auth },
           },
-          JSON.stringify(payload)
+          JSON.stringify(payload),
+          {
+            subject: creds.subject,
+            publicKey: creds.publicKey,
+            privateKey: creds.privateKey,
+          }
         );
         dispatchedNotifications++;
         deviceDeliveredAny = true;
@@ -314,7 +317,11 @@ export default async function handler(req: any, res: any) {
           deviceExpired = true;
           break;
         } else {
-          console.error('[api/push-dispatch] Send error:', err?.message);
+          const msg = String(err?.message || 'Push send failed');
+          console.error('[api/push-dispatch] Send error:', msg);
+          if (!deliveryErrors.includes(msg)) {
+            deliveryErrors.push(msg);
+          }
         }
       }
     }
@@ -347,6 +354,12 @@ export default async function handler(req: any, res: any) {
     notificationsSent: dispatchedNotifications,
     skipped,
     expiredRemoved,
+    ...(deliveryErrors.length > 0
+      ? {
+          errors: deliveryErrors.slice(0, 5),
+          ...(dispatchedDevices === 0 ? { message: `Push delivery failed: ${deliveryErrors[0]}` } : {}),
+        }
+      : {}),
     ...lastSummarySnapshot,
     timestamp: nowIso,
   });

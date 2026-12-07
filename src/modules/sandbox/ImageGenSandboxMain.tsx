@@ -30,6 +30,13 @@ import {
   GalleryImageItem
 } from '@logic/types/types';
 import { showXeenapsToast } from '@logic/utils/toastUtils';
+import {
+  deleteFileFromS3Node,
+  ensureStorageNodesHydrated,
+  resolveS3ConfigForFile,
+} from '@logic/services/s3StorageService';
+import { parseStorageNodeCell } from '@logic/services/storageManifestService';
+import { isValidS3AssetKey } from '@logic/services/unifiedStorageService';
 
 export const ImageGenSandboxMain: React.FC = () => {
   // Mode Tab Selection
@@ -92,12 +99,41 @@ export const ImageGenSandboxMain: React.FC = () => {
     } catch {}
   };
 
+  const cleanupSandboxS3Asset = async (asset?: {
+    fileId?: string;
+    nodeId?: string;
+    storageNodeUrl?: string;
+    s3NodeUrl?: string;
+    sizeBytes?: number;
+  } | null) => {
+    if (!isValidS3AssetKey(asset?.fileId)) return;
+    const rawNodeCell = asset?.storageNodeUrl || asset?.s3NodeUrl;
+    await ensureStorageNodesHydrated().catch(() => {});
+    const parsedMeta = parseStorageNodeCell(rawNodeCell);
+    const effectiveNodeId = asset?.nodeId || parsedMeta.nodeId;
+    const effectiveSize = asset?.sizeBytes ?? parsedMeta.sizeBytes;
+    const cfg = resolveS3ConfigForFile({
+      nodeId: effectiveNodeId,
+      nodeUrl: parsedMeta.url || rawNodeCell || asset!.fileId,
+    });
+    await deleteFileFromS3Node(asset!.fileId!, cfg, effectiveSize, effectiveNodeId).catch(
+      () => false
+    );
+  };
+
   const handleGenerate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     if (!promptInput.trim()) {
       showXeenapsToast('warning', 'Please enter an image description or prompt first.');
       return;
     }
+
+    const previousUnpinnedResult =
+      currentResult &&
+      isValidS3AssetKey(currentResult.fileId) &&
+      !pinnedGallery.some((item) => item.fileId === currentResult.fileId)
+        ? currentResult
+        : null;
 
     setIsGenerating(true);
     setGenerationProgress(
@@ -117,6 +153,9 @@ export const ImageGenSandboxMain: React.FC = () => {
       });
 
       if (res.status === 'success') {
+        if (previousUnpinnedResult && previousUnpinnedResult.fileId !== res.fileId) {
+          void cleanupSandboxS3Asset(previousUnpinnedResult);
+        }
         setCurrentResult(res);
         showXeenapsToast(
           'success',
@@ -147,7 +186,21 @@ export const ImageGenSandboxMain: React.FC = () => {
   };
 
   const handleRemovePin = (id: string) => {
-    setPinnedGallery((prev) => prev.filter((item) => item.id !== id));
+    const target = pinnedGallery.find((item) => item.id === id);
+    const remaining = pinnedGallery.filter((item) => item.id !== id);
+    setPinnedGallery(remaining);
+    if (
+      target?.fileId &&
+      isValidS3AssetKey(target.fileId) &&
+      !remaining.some((item) => item.fileId === target.fileId)
+    ) {
+      if (currentResult?.fileId === target.fileId) {
+        setCurrentResult((curr) =>
+          curr && curr.fileId === target.fileId ? { ...curr, fileId: undefined } : curr
+        );
+      }
+      void cleanupSandboxS3Asset(target);
+    }
     showXeenapsToast('info', 'Image pin removed.');
   };
 

@@ -18,7 +18,15 @@ import {
 } from '@heroicons/react/24/outline';
 import { XEENAPS_SWAL_CONFIG } from '@logic/utils/swalUtils';
 import { showXeenapsToast } from '@logic/utils/toastUtils';
-import { formatStorageBytes, uploadFileToS3Node, StorageUploadResult } from '@logic/services/s3StorageService';
+import {
+  deleteFileFromS3Node,
+  ensureStorageNodesHydrated,
+  formatStorageBytes,
+  resolveS3ConfigForFile,
+  StorageUploadResult,
+  uploadFileToS3Node,
+} from '@logic/services/s3StorageService';
+import { isValidS3AssetKey } from '@logic/services/unifiedStorageService';
 import { extractFromPublicUrl } from '@logic/services/urlDocumentService';
 import { scrapeWithScrapingAnt, getActiveScrapingAntKey, checkScrapingAntUsage } from '@logic/services/scrapingAntService';
 import { ScrapingAntUsageInfo } from '@logic/types/types';
@@ -294,10 +302,10 @@ export const ExtractionSandboxMain: React.FC = () => {
         setUploadProgress(p);
       });
 
-      if (result && result.status !== 'error') {
+      if (result && result.status === 'success') {
         setUploadShardResult({
           ...result,
-          fileSize: textFile.size,
+          fileSize: result.sizeBytes ?? textFile.size,
           originalSize: file ? file.size : undefined,
         });
         showXeenapsToast('success', 'Extracted text file uploaded to S3 Storage!');
@@ -313,6 +321,23 @@ export const ExtractionSandboxMain: React.FC = () => {
   };
 
   const clearSandbox = () => {
+    const previousUpload = uploadShardResult;
+    if (previousUpload?.status === 'success' && isValidS3AssetKey(previousUpload.fileId)) {
+      void (async () => {
+        await ensureStorageNodesHydrated().catch(() => {});
+        const cfg = resolveS3ConfigForFile({
+          nodeId: previousUpload.nodeId,
+          nodeUrl: previousUpload.storageNodeUrl || previousUpload.fileId,
+        });
+        await deleteFileFromS3Node(
+          previousUpload.fileId,
+          cfg,
+          previousUpload.sizeBytes ?? previousUpload.fileSize,
+          previousUpload.nodeId
+        ).catch(() => false);
+      })();
+    }
+
     setFile(null);
     setIsExtracting(false);
     setProgress(0);

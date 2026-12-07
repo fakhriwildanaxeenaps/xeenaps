@@ -1,8 +1,31 @@
 import { getSupabase } from '../libs/supabaseClient';
+import { getCurrentDeviceDate } from '../utils/timeUtils';
 import type { RegisteredStorageNode, StorageQuotaInfo } from './s3StorageService';
 
 export const STORAGE_WARN_BYTES = 4_000_000_000; // 4.0 GB Decimal SI
 export const STORAGE_LOCK_BYTES = 4_500_000_000; // 4.5 GB Decimal SI
+export const DAILY_STORAGE_CALIBRATION_DATE_KEY = 'xeenaps_daily_storage_calibration_date_v1';
+
+export const readDailyStorageCalibrationDate = (): string => {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(DAILY_STORAGE_CALIBRATION_DATE_KEY) || '').trim();
+  } catch {
+    return '';
+  }
+};
+
+export const markDailyStorageCalibrationCompleted = (dateStr?: string): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(
+      DAILY_STORAGE_CALIBRATION_DATE_KEY,
+      dateStr || getCurrentDeviceDate()
+    );
+  } catch {
+    // Ignore storage write error
+  }
+};
 
 export interface StorageNodeLedgerRow {
   nodeId: string;

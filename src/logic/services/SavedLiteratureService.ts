@@ -9,7 +9,9 @@ import {
   deleteJsonShard,
   hydrateManyWithConcurrency,
   readJsonShard,
+  rollbackNewJsonShard,
   writeJsonShard,
+  WriteJsonShardResult,
 } from './jsonShardHelper';
 import { getCachedS3Shard } from './libraryCacheService';
 import { isValidS3AssetKey } from './unifiedStorageService';
@@ -492,9 +494,10 @@ export const toggleSaveLiteratureItem = async (
     let litJsonId = '';
     let storageNodeUrl = '';
     let shardedToS3 = false;
+    let shardRes: WriteJsonShardResult | null = null;
 
     if (client && newItem.abstract?.trim()) {
-      const shardRes = await writeJsonShard<SavedLiteratureS3ShardPayload>({
+      shardRes = await writeJsonShard<SavedLiteratureS3ShardPayload>({
         kind: 'saved_literature',
         prefix: 'saved_lit',
         id: newItem.paperId,
@@ -504,6 +507,7 @@ export const toggleSaveLiteratureItem = async (
           savedAt: newItem.savedAt,
           abstract: newItem.abstract,
         },
+        deferPreviousDelete: true,
       });
       if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
         litJsonId = shardRes.jsonId;
@@ -552,8 +556,30 @@ export const toggleSaveLiteratureItem = async (
           const retry = await client.from('saved_literature').upsert(activePayload);
           error = retry.error;
         }
+
+        if (error) {
+          console.warn('[SavedLiteratureService] Supabase upsert error:', error.message);
+          await rollbackNewJsonShard(shardRes);
+          if (shardedToS3) {
+            const reverted = updated.map((entry) =>
+              entry.paperId === newItem.paperId
+                ? { ...entry, litJsonId: undefined, storageNodeUrl: undefined }
+                : entry
+            );
+            persistLocalItems(reverted, { emitChanged: false, totalCount: nextTotal });
+          }
+        }
       } catch (err) {
         console.warn('[SavedLiteratureService] Supabase upsert warning:', err);
+        await rollbackNewJsonShard(shardRes);
+        if (shardedToS3) {
+          const reverted = updated.map((entry) =>
+            entry.paperId === newItem.paperId
+              ? { ...entry, litJsonId: undefined, storageNodeUrl: undefined }
+              : entry
+          );
+          persistLocalItems(reverted, { emitChanged: false, totalCount: nextTotal });
+        }
       }
     }
     return { isSaved: true };

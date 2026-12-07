@@ -19,10 +19,13 @@ import {
   isSupabaseColumnMismatchError,
 } from '../utils/supabaseSelectHelper';
 import {
+  commitDeferredShardCleanup,
   deleteJsonShard,
   hydrateManyWithConcurrency,
   readJsonShard,
+  rollbackNewJsonShard,
   writeJsonShard,
+  WriteJsonShardResult,
 } from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
@@ -531,6 +534,7 @@ const mergeProjectCorpusAbstractsToS3 = async (
     },
     previousKey: pointer.corpusJsonId,
     previousNodeUrl: pointer.storageNodeUrl,
+    deferPreviousDelete: true,
   });
 
   if (res.sharded && isValidS3AssetKey(res.jsonId)) {
@@ -544,11 +548,14 @@ const mergeProjectCorpusAbstractsToS3 = async (
           updated_datetime: new Date().toISOString(),
         })
         .eq('id', projectId);
-      if (patchRes.error && isSupabaseColumnMismatchError(patchRes.error)) {
+      if (patchRes.error) {
+        await rollbackNewJsonShard(res);
         return false;
       }
-      return !patchRes.error;
+      await commitDeferredShardCleanup(res);
+      return true;
     } catch {
+      await rollbackNewJsonShard(res);
       return false;
     }
   }
@@ -909,6 +916,7 @@ export const upsertStudyCardToSupabase = async (card: LibraryStudyCard): Promise
   let cardJsonId = previousKey;
   let storageNodeUrl = previousNodeUrl;
   let shardedToS3 = false;
+  let shardRes: WriteJsonShardResult | null = null;
 
   if (hasHeavyStudyCardContent(card)) {
     const shardPayload: StudyCardS3ShardPayload = {
@@ -929,13 +937,14 @@ export const upsertStudyCardToSupabase = async (card: LibraryStudyCard): Promise
       compactSummary: card.compactSummary || '',
     };
 
-    const shardRes = await writeJsonShard({
+    shardRes = await writeJsonShard({
       kind: 'review_card',
       prefix: 'review_card',
       id: targetId,
       payload: shardPayload,
       previousKey,
       previousNodeUrl,
+      deferPreviousDelete: true,
     });
     if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
       cardJsonId = shardRes.jsonId;
@@ -982,42 +991,50 @@ export const upsertStudyCardToSupabase = async (card: LibraryStudyCard): Promise
     updated_timezone: audit.updated_timezone,
   });
 
-  let { error } = await upsertRowsWithColumnFallback(
-    client,
-    'library_study_cards',
-    buildPayload(targetId),
-    'id'
-  );
+  try {
+    let { error } = await upsertRowsWithColumnFallback(
+      client,
+      'library_study_cards',
+      buildPayload(targetId),
+      'id'
+    );
 
-  // Retry once against existing canonical row if a concurrent write triggered 23505 on partial unique index
-  if (error && error.code === '23505') {
-    const conflictCol = libId ? 'library_item_id' : revId ? 'review_item_id' : '';
-    const conflictVal = libId || revId;
-    if (conflictCol && conflictVal) {
-      const { data: existingRow } = await client
-        .from('library_study_cards')
-        .select('id')
-        .eq(conflictCol, conflictVal)
-        .maybeSingle();
-      if (existingRow?.id) {
-        const canonicalId = String(existingRow.id);
-        card.id = canonicalId;
-        const retry = await upsertRowsWithColumnFallback(
-          client,
-          'library_study_cards',
-          buildPayload(canonicalId),
-          'id'
-        );
-        error = retry.error;
+    // Retry once against existing canonical row if a concurrent write triggered 23505 on partial unique index
+    if (error && error.code === '23505') {
+      const conflictCol = libId ? 'library_item_id' : revId ? 'review_item_id' : '';
+      const conflictVal = libId || revId;
+      if (conflictCol && conflictVal) {
+        const { data: existingRow } = await client
+          .from('library_study_cards')
+          .select('id')
+          .eq(conflictCol, conflictVal)
+          .maybeSingle();
+        if (existingRow?.id) {
+          const canonicalId = String(existingRow.id);
+          card.id = canonicalId;
+          const retry = await upsertRowsWithColumnFallback(
+            client,
+            'library_study_cards',
+            buildPayload(canonicalId),
+            'id'
+          );
+          error = retry.error;
+        }
       }
     }
-  }
 
-  if (error) {
-    console.error('[ReviewSupabaseService] upsertStudyCard error:', error.message);
+    if (error) {
+      console.error('[ReviewSupabaseService] upsertStudyCard error:', error.message);
+      await rollbackNewJsonShard(shardRes);
+      return false;
+    }
+    await commitDeferredShardCleanup(shardRes);
+    return true;
+  } catch (err) {
+    console.error('[ReviewSupabaseService] upsertStudyCard exception:', err);
+    await rollbackNewJsonShard(shardRes);
     return false;
   }
-  return true;
 };
 
 // --- REVIEW THEMES ---
@@ -1113,7 +1130,7 @@ export const upsertReviewThemesBatchToSupabase = async (
     // Non-fatal pre-migration lookup
   }
 
-  const rows = await hydrateManyWithConcurrency(
+  const prepared = await hydrateManyWithConcurrency(
     themes.map((t, idx) => ({ t, idx })),
     async ({ t, idx }) => {
       const prevPtr = existingPointerMap.get(t.id);
@@ -1123,9 +1140,12 @@ export const upsertReviewThemesBatchToSupabase = async (
       let themeJsonId = previousKey;
       let storageNodeUrl = previousNodeUrl;
       let shardedToS3 = false;
+      let shardRes: WriteJsonShardResult | null = null;
+      let pendingClearKey = '';
+      let pendingClearNodeUrl = '';
 
       if (hasHeavyThemeContent(t)) {
-        const shardRes = await writeJsonShard<ReviewThemeS3ShardPayload>({
+        shardRes = await writeJsonShard<ReviewThemeS3ShardPayload>({
           kind: 'review_theme',
           prefix: 'review_theme',
           id: t.id,
@@ -1141,6 +1161,7 @@ export const upsertReviewThemesBatchToSupabase = async (
           },
           previousKey,
           previousNodeUrl,
+          deferPreviousDelete: true,
         });
         if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
           themeJsonId = shardRes.jsonId;
@@ -1150,42 +1171,64 @@ export const upsertReviewThemesBatchToSupabase = async (
           t.storageNodeUrl = storageNodeUrl;
         }
       } else if (isValidS3AssetKey(previousKey)) {
-        await deleteJsonShard(previousKey, previousNodeUrl);
+        pendingClearKey = previousKey;
+        pendingClearNodeUrl = previousNodeUrl;
         themeJsonId = '';
         storageNodeUrl = '';
       }
 
       return {
-        id: t.id,
-        project_id: t.projectId,
-        name: t.name,
-        description: t.description || '',
-        sort_order: Number.isFinite(t.sortOrder) ? t.sortOrder : idx,
-        review_item_ids: t.reviewItemIds || [],
-        consensus_points: shardedToS3 ? [] : (t.consensusPoints || []),
-        contradiction_points: shardedToS3 ? [] : (t.contradictionPoints || []),
-        methodology_gaps: shardedToS3 ? [] : (t.methodologyGaps || []),
-        blueprint_outline: shardedToS3 ? [] : (t.blueprintOutline || []),
-        synthesis_narrative: shardedToS3 ? '' : (t.synthesisNarrative || ''),
-        cited_item_ids: t.citedItemIds || [],
-        is_generated: Boolean(t.isGenerated),
-        theme_json_id: themeJsonId || '',
-        storage_node_url: storageNodeUrl || '',
-        created_datetime: t.createdAt || audit.created_datetime,
-        updated_datetime: audit.updated_datetime,
-        created_at: t.createdAt || audit.created_at,
-        created_by: audit.created_by,
-        created_timezone: audit.created_timezone,
-        updated_at: audit.updated_at,
-        updated_by: audit.updated_by,
-        updated_timezone: audit.updated_timezone,
+        shardRes,
+        pendingClearKey,
+        pendingClearNodeUrl,
+        row: {
+          id: t.id,
+          project_id: t.projectId,
+          name: t.name,
+          description: t.description || '',
+          sort_order: Number.isFinite(t.sortOrder) ? t.sortOrder : idx,
+          review_item_ids: t.reviewItemIds || [],
+          consensus_points: shardedToS3 ? [] : (t.consensusPoints || []),
+          contradiction_points: shardedToS3 ? [] : (t.contradictionPoints || []),
+          methodology_gaps: shardedToS3 ? [] : (t.methodologyGaps || []),
+          blueprint_outline: shardedToS3 ? [] : (t.blueprintOutline || []),
+          synthesis_narrative: shardedToS3 ? '' : (t.synthesisNarrative || ''),
+          cited_item_ids: t.citedItemIds || [],
+          is_generated: Boolean(t.isGenerated),
+          theme_json_id: themeJsonId || '',
+          storage_node_url: storageNodeUrl || '',
+          created_datetime: t.createdAt || audit.created_datetime,
+          updated_datetime: audit.updated_datetime,
+          created_at: t.createdAt || audit.created_at,
+          created_by: audit.created_by,
+          created_timezone: audit.created_timezone,
+          updated_at: audit.updated_at,
+          updated_by: audit.updated_by,
+          updated_timezone: audit.updated_timezone,
+        },
       };
     },
     4
   );
 
-  const { error } = await upsertRowsWithColumnFallback(client, 'review_themes', rows, 'id');
-  return !error;
+  const rows = prepared.map((p) => p.row);
+
+  try {
+    const { error } = await upsertRowsWithColumnFallback(client, 'review_themes', rows, 'id');
+    if (error) {
+      await Promise.allSettled(prepared.map((p) => rollbackNewJsonShard(p.shardRes)));
+      return false;
+    }
+    await Promise.allSettled(
+      prepared.map((p) =>
+        commitDeferredShardCleanup(p.shardRes, p.pendingClearKey, p.pendingClearNodeUrl)
+      )
+    );
+    return true;
+  } catch {
+    await Promise.allSettled(prepared.map((p) => rollbackNewJsonShard(p.shardRes)));
+    return false;
+  }
 };
 
 export const deleteReviewThemeFromSupabase = async (themeId: string): Promise<boolean> => {

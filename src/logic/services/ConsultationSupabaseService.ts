@@ -256,13 +256,15 @@ export const upsertConsultationSessionToSupabase = async (
       error = legacyRes.error;
     }
     if (error) {
-      console.warn('[ConsultationSupabaseService] Upsert deferred to local cache:', error.message);
-      return { success: true, savedToDb: false };
+      console.warn('[ConsultationSupabaseService] Upsert failed:', error.message);
+      safeWriteLocalSessions(session.libraryId, currentLocal);
+      return { success: false, savedToDb: false };
     }
     return { success: true, savedToDb: true };
   } catch (err) {
     console.warn('[ConsultationSupabaseService] Upsert exception:', err);
-    return { success: true, savedToDb: false };
+    safeWriteLocalSessions(session.libraryId, currentLocal);
+    return { success: false, savedToDb: false };
   }
 };
 

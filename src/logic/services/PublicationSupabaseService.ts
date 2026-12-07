@@ -12,7 +12,14 @@ import {
   extractMissingSupabaseColumnName,
   isSupabaseColumnMismatchError,
 } from '../utils/supabaseSelectHelper';
-import { deleteJsonShard, readJsonShard, writeJsonShard } from './jsonShardHelper';
+import {
+  commitDeferredShardCleanup,
+  deleteJsonShard,
+  readJsonShard,
+  rollbackNewJsonShard,
+  writeJsonShard,
+  WriteJsonShardResult,
+} from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
 const LOCAL_PUBLICATION_CACHE_KEY = 'xeenaps_publications_v1_cache';
@@ -637,9 +644,12 @@ export const upsertPublicationToSupabase = async (
   let vaultJsonId = previousKey;
   let storageNodeUrl = previousNodeUrl;
   let shardedToS3 = false;
+  let shardRes: WriteJsonShardResult | null = null;
+  let pendingClearKey = '';
+  let pendingClearNodeUrl = '';
 
   if (client && hasHeavyPublicationContent(itemToCache)) {
-    const shardRes = await writeJsonShard<PublicationS3ShardPayload>({
+    shardRes = await writeJsonShard<PublicationS3ShardPayload>({
       kind: 'publication',
       prefix: 'pub',
       id: itemToCache.id,
@@ -653,6 +663,7 @@ export const upsertPublicationToSupabase = async (
       },
       previousKey,
       previousNodeUrl,
+      deferPreviousDelete: true,
     });
     if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
       vaultJsonId = shardRes.jsonId;
@@ -662,7 +673,8 @@ export const upsertPublicationToSupabase = async (
       itemToCache.storageNodeUrl = storageNodeUrl;
     }
   } else if (client && isValidS3AssetKey(previousKey)) {
-    await deleteJsonShard(previousKey, previousNodeUrl);
+    pendingClearKey = previousKey;
+    pendingClearNodeUrl = previousNodeUrl;
     vaultJsonId = '';
     storageNodeUrl = '';
     itemToCache.vaultJsonId = '';
@@ -740,13 +752,18 @@ export const upsertPublicationToSupabase = async (
     }
 
     if (error) {
-      console.warn('Supabase Publication Upsert Deferred to Local Cache:', error.message);
-      return true;
+      console.warn('Supabase Publication Upsert Failed:', error.message);
+      safeWriteLocalPublications(currentLocal);
+      await rollbackNewJsonShard(shardRes);
+      return false;
     }
+    await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
     return true;
   } catch (err) {
     console.warn('Supabase Publication Upsert Exception:', err);
-    return true;
+    safeWriteLocalPublications(currentLocal);
+    await rollbackNewJsonShard(shardRes);
+    return false;
   }
 };
 

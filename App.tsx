@@ -14,6 +14,7 @@ import { executePingHeartbeat } from '@logic/services/PingMonitoringService';
 import { AccessMode, checkServerSessionStatus, SessionStatus } from '@logic/services/AccessService';
 import { hydrateResearchDbMode } from '@logic/libs/researchDbClient';
 import { ensureSupabaseClient } from '@logic/libs/supabaseClient';
+import { runDailyAutoStorageCalibration } from '@logic/services/storageCalibrationService';
 import Sidebar from '@ui/components/layout/Sidebar';
 import Header from '@ui/components/layout/Header';
 import LayoutWrapper from '@ui/components/layout/LayoutWrapper';
@@ -350,6 +351,22 @@ const XeenapsApp: React.FC<XeenapsAppProps> = ({
   useEffect(() => {
     if (!isStartupComplete) return;
     return preloadCoreModulesOnIdle();
+  }, [isStartupComplete]);
+
+  useEffect(() => {
+    if (!isStartupComplete) return;
+    let active = true;
+    const timer = window.setTimeout(() => {
+      if (!active) return;
+      void ensureSupabaseClient().then((client) => {
+        if (!active || !client) return;
+        void runDailyAutoStorageCalibration();
+      });
+    }, 1500);
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [isStartupComplete]);
 
   // --- GLOBAL OPTIMISTIC SYNC LISTENERS ---

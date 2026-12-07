@@ -30,21 +30,25 @@ export interface WriteJsonShardParams<T> {
   payload: T;
   previousKey?: string;
   previousNodeUrl?: string;
+  deferPreviousDelete?: boolean;
 }
 
 export interface WriteJsonShardResult {
   sharded: boolean;
+  isNewUpload?: boolean;
   jsonId: string;
   nodeUrl: string;
   rawNodeUrl?: string;
   nodeId?: string;
   sizeBytes?: number;
+  previousKeyToDelete?: string;
+  previousNodeUrlToDelete?: string;
 }
 
 export const writeJsonShard = async <T>(
   params: WriteJsonShardParams<T>
 ): Promise<WriteJsonShardResult> => {
-  const { kind, prefix, id, payload, previousKey, previousNodeUrl } = params;
+  const { kind, prefix, id, payload, previousKey, previousNodeUrl, deferPreviousDelete } = params;
   const fallbackKey = previousKey && isValidS3AssetKey(previousKey) ? previousKey : '';
   const fallbackNodeUrl = fallbackKey ? (previousNodeUrl || '') : '';
 
@@ -74,7 +78,8 @@ export const writeJsonShard = async <T>(
         sizeBytes: uploadedSize,
       });
 
-      if (fallbackKey && fallbackKey !== uploadRes.fileId) {
+      const hasReplacedOldShard = Boolean(fallbackKey && fallbackKey !== uploadRes.fileId);
+      if (hasReplacedOldShard && !deferPreviousDelete) {
         const oldMeta = parseStorageNodeCell(previousNodeUrl);
         await deleteCachedS3Shard(fallbackKey).catch(() => {});
         await deleteFileFromS3Node(
@@ -89,11 +94,15 @@ export const writeJsonShard = async <T>(
 
       return {
         sharded: true,
+        isNewUpload: true,
         jsonId: uploadRes.fileId,
         nodeUrl: encodedNodeUrl,
         rawNodeUrl: uploadRes.storageNodeUrl,
         nodeId: resolvedNodeId,
         sizeBytes: uploadedSize,
+        previousKeyToDelete: hasReplacedOldShard && deferPreviousDelete ? fallbackKey : undefined,
+        previousNodeUrlToDelete:
+          hasReplacedOldShard && deferPreviousDelete ? previousNodeUrl : undefined,
       };
     }
   } catch (err) {
@@ -101,6 +110,47 @@ export const writeJsonShard = async <T>(
   }
 
   return { sharded: Boolean(fallbackKey), jsonId: fallbackKey, nodeUrl: fallbackNodeUrl };
+};
+
+export const commitDeferredShardCleanup = async (
+  shardRes?: Partial<WriteJsonShardResult> | null,
+  explicitDeleteKey?: string,
+  explicitDeleteNodeUrl?: string
+): Promise<void> => {
+  const keysToDelete: Array<{ key: string; nodeUrl?: string }> = [];
+  if (shardRes?.previousKeyToDelete && isValidS3AssetKey(shardRes.previousKeyToDelete)) {
+    keysToDelete.push({
+      key: shardRes.previousKeyToDelete,
+      nodeUrl: shardRes.previousNodeUrlToDelete,
+    });
+  }
+  if (
+    explicitDeleteKey &&
+    isValidS3AssetKey(explicitDeleteKey) &&
+    explicitDeleteKey !== shardRes?.previousKeyToDelete
+  ) {
+    keysToDelete.push({
+      key: explicitDeleteKey,
+      nodeUrl: explicitDeleteNodeUrl,
+    });
+  }
+
+  await Promise.allSettled(
+    keysToDelete.map((entry) => deleteJsonShard(entry.key, entry.nodeUrl))
+  );
+};
+
+export const rollbackNewJsonShard = async (
+  shardRes?: Partial<WriteJsonShardResult> | null
+): Promise<void> => {
+  if (
+    shardRes?.isNewUpload &&
+    shardRes.jsonId &&
+    isValidS3AssetKey(shardRes.jsonId) &&
+    shardRes.jsonId !== shardRes.previousKeyToDelete
+  ) {
+    await deleteJsonShard(shardRes.jsonId, shardRes.nodeUrl);
+  }
 };
 
 export interface ReadJsonShardParams<T> {

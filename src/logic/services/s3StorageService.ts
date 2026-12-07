@@ -11,6 +11,7 @@ import {
   reconcileStorageNodeSnapshot,
   persistActiveStorageNodeInDb,
   checkNodeUploadAllowance,
+  markDailyStorageCalibrationCompleted,
 } from './storageQuotaService';
 import {
   extractBucketFromS3Url,
@@ -1031,11 +1032,9 @@ export interface CalibrateAllNodesResult {
   nodes: RegisteredStorageNode[];
 }
 
-/**
- * Performs a real physical S3 ListObjectsV2 audit across every registered node
- * and updates used_bytes, object_count, and lock state in Supabase storage_nodes.
- */
-export const calibrateAllStorageNodes = async (
+let inFlightCalibrationPromise: Promise<CalibrateAllNodesResult> | null = null;
+
+const executeCalibrateAllStorageNodes = async (
   onProgress?: (current: number, total: number, nodeLabel: string) => void
 ): Promise<CalibrateAllNodesResult> => {
   const nodes = await fetchRegisteredStorageNodes();
@@ -1115,12 +1114,39 @@ export const calibrateAllStorageNodes = async (
   persistQuotaCache();
   dispatchStorageQuotaUpdated();
 
+  if (nodes.length > 0 && calibratedCount > 0 && failedNodes.length === 0) {
+    markDailyStorageCalibrationCompleted();
+  }
+
   return {
     totalNodes: nodes.length,
     calibratedCount,
     failedNodes,
     nodes: updatedNodes,
   };
+};
+
+/**
+ * Performs a real physical S3 ListObjectsV2 audit across every registered node
+ * and updates used_bytes, object_count, and lock state in Supabase storage_nodes.
+ */
+export const calibrateAllStorageNodes = async (
+  onProgress?: (current: number, total: number, nodeLabel: string) => void
+): Promise<CalibrateAllNodesResult> => {
+  if (inFlightCalibrationPromise) {
+    if (!onProgress) {
+      return await inFlightCalibrationPromise;
+    }
+    await inFlightCalibrationPromise.catch(() => null);
+  }
+
+  const run = executeCalibrateAllStorageNodes(onProgress).finally(() => {
+    if (inFlightCalibrationPromise === run) {
+      inFlightCalibrationPromise = null;
+    }
+  });
+  inFlightCalibrationPromise = run;
+  return await run;
 };
 
 /**
@@ -2448,7 +2474,7 @@ export const uploadBase64ToS3 = async (
     }
     const file = new File([u8arr], fileName, { type: mimeType });
     const result = await uploadFileToS3Node(file);
-    if (result.status === 'success' || result.status === 'fallback') {
+    if (result.status === 'success') {
       const resolvedSize = result.sizeBytes ?? file.size;
       const resolvedNodeId = result.nodeId || resolveNodeIdForFileOrUrl(result.storageNodeUrl || result.fileId);
       return {

@@ -7,7 +7,14 @@ import {
 import { getCurrentDeviceISO, getUserTimezone } from '@logic/utils';
 import { executeResilientSelect } from '../utils/supabaseSelectHelper';
 import { getResearchDbClient } from '../libs/researchDbClient';
-import { deleteJsonShard, readJsonShard, writeJsonShard } from './jsonShardHelper';
+import {
+  commitDeferredShardCleanup,
+  deleteJsonShard,
+  readJsonShard,
+  rollbackNewJsonShard,
+  writeJsonShard,
+  WriteJsonShardResult,
+} from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
 export const BRAINSTORMING_LIST_COLUMNS = [
@@ -554,6 +561,9 @@ export const upsertBrainstormingToSupabase = async (
   let jsonId = previousKey;
   let storageNodeUrl = previousNodeUrl;
   let shardedToS3 = false;
+  let shardRes: WriteJsonShardResult | null = null;
+  let pendingClearKey = '';
+  let pendingClearNodeUrl = '';
 
   if (hasHeavyBrainstormingContent(normalized)) {
     const shardPayload: BrainstormingS3ShardPayload = {
@@ -578,13 +588,14 @@ export const upsertBrainstormingToSupabase = async (
       fieldTranslations: normalized.fieldTranslations || {},
     };
 
-    const shardRes = await writeJsonShard({
+    shardRes = await writeJsonShard({
       kind: 'brainstorming',
       prefix: 'brainstorming',
       id: normalized.id,
       payload: shardPayload,
       previousKey,
       previousNodeUrl,
+      deferPreviousDelete: true,
     });
     if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
       jsonId = shardRes.jsonId;
@@ -592,7 +603,8 @@ export const upsertBrainstormingToSupabase = async (
       shardedToS3 = true;
     }
   } else if (isValidS3AssetKey(previousKey)) {
-    await deleteJsonShard(previousKey, previousNodeUrl);
+    pendingClearKey = previousKey;
+    pendingClearNodeUrl = previousNodeUrl;
     jsonId = '';
     storageNodeUrl = '';
   }
@@ -648,29 +660,37 @@ export const upsertBrainstormingToSupabase = async (
     updated_timezone: timezone,
   };
 
-  let { error } = await client.from('brainstorming').upsert(payload);
+  try {
+    let { error } = await client.from('brainstorming').upsert(payload);
 
-  // Defensive fallback if user hasn't synced latest brainstorming.sql columns yet
-  if (error && isColumnMismatchError(error)) {
-    const activePayload = { ...payload };
-    for (let attempt = 0; error && isColumnMismatchError(error) && attempt < 18; attempt++) {
-      const missingCol = extractMissingColumnName(error);
-      if (!missingCol || missingCol === 'id') break;
-      const matchingKey = Object.keys(activePayload).find(
-        (k) => k.toLowerCase() === missingCol.toLowerCase()
-      );
-      if (!matchingKey) break;
-      delete activePayload[matchingKey];
-      const retry = await client.from('brainstorming').upsert(activePayload);
-      error = retry.error;
+    // Defensive fallback if user hasn't synced latest brainstorming.sql columns yet
+    if (error && isColumnMismatchError(error)) {
+      const activePayload = { ...payload };
+      for (let attempt = 0; error && isColumnMismatchError(error) && attempt < 18; attempt++) {
+        const missingCol = extractMissingColumnName(error);
+        if (!missingCol || missingCol === 'id') break;
+        const matchingKey = Object.keys(activePayload).find(
+          (k) => k.toLowerCase() === missingCol.toLowerCase()
+        );
+        if (!matchingKey) break;
+        delete activePayload[matchingKey];
+        const retry = await client.from('brainstorming').upsert(activePayload);
+        error = retry.error;
+      }
     }
-  }
 
-  if (error) {
-    console.error('Supabase Brainstorming Upsert Error:', error);
+    if (error) {
+      console.error('Supabase Brainstorming Upsert Error:', error);
+      await rollbackNewJsonShard(shardRes);
+      return false;
+    }
+    await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
+    return true;
+  } catch (err) {
+    console.error('Supabase Brainstorming Upsert Exception:', err);
+    await rollbackNewJsonShard(shardRes);
     return false;
   }
-  return true;
 };
 
 export const patchBrainstormingFavoriteInSupabase = async (

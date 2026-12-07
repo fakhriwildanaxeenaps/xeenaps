@@ -15,10 +15,13 @@ import { getCurrentDeviceISO, getUserTimezone } from '@logic/utils';
 import { executeResilientSelect } from '../utils/supabaseSelectHelper';
 import { getSupabase } from './supabaseClient';
 import {
+  commitDeferredShardCleanup,
   deleteJsonShard,
   hydrateManyWithConcurrency,
   readJsonShard,
+  rollbackNewJsonShard,
   writeJsonShard,
+  WriteJsonShardResult,
 } from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
@@ -527,6 +530,9 @@ export const upsertTracerProjectToSupabase = async (
     let jsonId = previousKey;
     let storageNodeUrl = previousNodeUrl;
     let shardedToS3 = false;
+    let shardRes: WriteJsonShardResult | null = null;
+    let pendingClearKey = '';
+    let pendingClearNodeUrl = '';
 
     if (hasHeavyTracerProjectContent(project)) {
       const shardPayload: TracerProjectShardPayload = {
@@ -541,21 +547,23 @@ export const upsertTracerProjectToSupabase = async (
         externalPublications: extPubs,
         vault_items: vaultItems,
       };
-      const res = await writeJsonShard({
+      shardRes = await writeJsonShard({
         kind: 'tracer_project',
         prefix: 'tracer_proj',
         id: project.id,
         payload: shardPayload,
         previousKey,
         previousNodeUrl,
+        deferPreviousDelete: true,
       });
-      if (res.sharded && isValidS3AssetKey(res.jsonId)) {
-        jsonId = res.jsonId;
-        storageNodeUrl = res.nodeUrl;
+      if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
+        jsonId = shardRes.jsonId;
+        storageNodeUrl = shardRes.nodeUrl;
         shardedToS3 = true;
       }
     } else if (isValidS3AssetKey(previousKey)) {
-      await deleteJsonShard(previousKey, previousNodeUrl);
+      pendingClearKey = previousKey;
+      pendingClearNodeUrl = previousNodeUrl;
       jsonId = '';
       storageNodeUrl = '';
     }
@@ -595,12 +603,20 @@ export const upsertTracerProjectToSupabase = async (
       updated_timezone: tz,
     };
 
-    const { error } = await client.from('tracer_projects').upsert(payload, { onConflict: 'id' });
-    if (error) {
-      console.error('upsertTracerProjectToSupabase error:', error);
+    try {
+      const { error } = await client.from('tracer_projects').upsert(payload, { onConflict: 'id' });
+      if (error) {
+        console.error('upsertTracerProjectToSupabase error:', error);
+        await rollbackNewJsonShard(shardRes);
+        return false;
+      }
+      await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
+      return true;
+    } catch (upsertErr) {
+      console.error('upsertTracerProjectToSupabase exception:', upsertErr);
+      await rollbackNewJsonShard(shardRes);
       return false;
     }
-    return true;
   } catch (err) {
     console.error('upsertTracerProjectToSupabase exception:', err);
     return false;
@@ -805,9 +821,12 @@ export const upsertProjectNoteToSupabase = async (note: TracerLog): Promise<bool
     let logJsonId = previousKey;
     let storageNodeUrl = previousNodeUrl;
     let shardedToS3 = false;
+    let shardRes: WriteJsonShardResult | null = null;
+    let pendingClearKey = '';
+    let pendingClearNodeUrl = '';
 
     if (desc.trim() !== '' || vaultItems.length > 0) {
-      const res = await writeJsonShard<TracerLogShardPayload>({
+      shardRes = await writeJsonShard<TracerLogShardPayload>({
         kind: 'tracer_log',
         prefix: 'tracer_log',
         id: note.id,
@@ -819,14 +838,16 @@ export const upsertProjectNoteToSupabase = async (note: TracerLog): Promise<bool
         },
         previousKey,
         previousNodeUrl,
+        deferPreviousDelete: true,
       });
-      if (res.sharded && isValidS3AssetKey(res.jsonId)) {
-        logJsonId = res.jsonId;
-        storageNodeUrl = res.nodeUrl;
+      if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
+        logJsonId = shardRes.jsonId;
+        storageNodeUrl = shardRes.nodeUrl;
         shardedToS3 = true;
       }
     } else if (isValidS3AssetKey(previousKey)) {
-      await deleteJsonShard(previousKey, previousNodeUrl);
+      pendingClearKey = previousKey;
+      pendingClearNodeUrl = previousNodeUrl;
       logJsonId = '';
       storageNodeUrl = '';
     }
@@ -849,8 +870,18 @@ export const upsertProjectNoteToSupabase = async (note: TracerLog): Promise<bool
       updated_timezone: tz,
     };
 
-    const { error } = await client.from('tracer_logs').upsert(payload, { onConflict: 'id' });
-    return !error;
+    try {
+      const { error } = await client.from('tracer_logs').upsert(payload, { onConflict: 'id' });
+      if (error) {
+        await rollbackNewJsonShard(shardRes);
+        return false;
+      }
+      await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
+      return true;
+    } catch {
+      await rollbackNewJsonShard(shardRes);
+      return false;
+    }
   } catch {
     return false;
   }
@@ -986,9 +1017,12 @@ export const upsertProjectReferenceToSupabase = async (
     let contentJsonId = previousKey;
     let storageNodeUrl = previousNodeUrl;
     let shardedToS3 = false;
+    let shardRes: WriteJsonShardResult | null = null;
+    let pendingClearKey = '';
+    let pendingClearNodeUrl = '';
 
     if (quotes.length > 0 || note.trim() !== '') {
-      const res = await writeJsonShard<TracerReferenceShardPayload>({
+      shardRes = await writeJsonShard<TracerReferenceShardPayload>({
         kind: 'tracer_reference',
         prefix: 'tracer_ref',
         id: ref.id,
@@ -1000,14 +1034,16 @@ export const upsertProjectReferenceToSupabase = async (
         },
         previousKey,
         previousNodeUrl,
+        deferPreviousDelete: true,
       });
-      if (res.sharded && isValidS3AssetKey(res.jsonId)) {
-        contentJsonId = res.jsonId;
-        storageNodeUrl = res.nodeUrl;
+      if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
+        contentJsonId = shardRes.jsonId;
+        storageNodeUrl = shardRes.nodeUrl;
         shardedToS3 = true;
       }
     } else if (isValidS3AssetKey(previousKey)) {
-      await deleteJsonShard(previousKey, previousNodeUrl);
+      pendingClearKey = previousKey;
+      pendingClearNodeUrl = previousNodeUrl;
       contentJsonId = '';
       storageNodeUrl = '';
     }
@@ -1029,10 +1065,20 @@ export const upsertProjectReferenceToSupabase = async (
       updated_timezone: tz,
     };
 
-    const { error } = await client
-      .from('tracer_references')
-      .upsert(payload, { onConflict: 'id' });
-    return !error;
+    try {
+      const { error } = await client
+        .from('tracer_references')
+        .upsert(payload, { onConflict: 'id' });
+      if (error) {
+        await rollbackNewJsonShard(shardRes);
+        return false;
+      }
+      await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
+      return true;
+    } catch {
+      await rollbackNewJsonShard(shardRes);
+      return false;
+    }
   } catch {
     return false;
   }
@@ -1150,9 +1196,12 @@ export const upsertProjectFinanceToSupabase = async (
     let attachmentsJsonId = previousKey;
     let storageNodeUrl = previousNodeUrl;
     let shardedToS3 = false;
+    let shardRes: WriteJsonShardResult | null = null;
+    let pendingClearKey = '';
+    let pendingClearNodeUrl = '';
 
     if (attachments.length > 0) {
-      const res = await writeJsonShard<TracerFinanceShardPayload>({
+      shardRes = await writeJsonShard<TracerFinanceShardPayload>({
         kind: 'tracer_finance',
         prefix: 'tracer_fin',
         id: item.id,
@@ -1163,14 +1212,16 @@ export const upsertProjectFinanceToSupabase = async (
         },
         previousKey,
         previousNodeUrl,
+        deferPreviousDelete: true,
       });
-      if (res.sharded && isValidS3AssetKey(res.jsonId)) {
-        attachmentsJsonId = res.jsonId;
-        storageNodeUrl = res.nodeUrl;
+      if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
+        attachmentsJsonId = shardRes.jsonId;
+        storageNodeUrl = shardRes.nodeUrl;
         shardedToS3 = true;
       }
     } else if (isValidS3AssetKey(previousKey)) {
-      await deleteJsonShard(previousKey, previousNodeUrl);
+      pendingClearKey = previousKey;
+      pendingClearNodeUrl = previousNodeUrl;
       attachmentsJsonId = '';
       storageNodeUrl = '';
     }
@@ -1202,8 +1253,18 @@ export const upsertProjectFinanceToSupabase = async (
       updated_timezone: tz,
     };
 
-    const { error } = await client.from('tracer_finance').upsert(payload, { onConflict: 'id' });
-    return !error;
+    try {
+      const { error } = await client.from('tracer_finance').upsert(payload, { onConflict: 'id' });
+      if (error) {
+        await rollbackNewJsonShard(shardRes);
+        return false;
+      }
+      await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
+      return true;
+    } catch {
+      await rollbackNewJsonShard(shardRes);
+      return false;
+    }
   } catch {
     return false;
   }

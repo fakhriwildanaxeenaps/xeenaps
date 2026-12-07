@@ -18,10 +18,13 @@ import {
   isSupabaseColumnMismatchError,
 } from '../utils/supabaseSelectHelper';
 import {
+  commitDeferredShardCleanup,
   deleteJsonShard,
   hydrateManyWithConcurrency,
   readJsonShard,
+  rollbackNewJsonShard,
   writeJsonShard,
+  WriteJsonShardResult,
 } from './jsonShardHelper';
 import { isValidS3AssetKey } from './unifiedStorageService';
 
@@ -861,9 +864,12 @@ export const upsertTeachingToSupabase = async (
   let vaultJsonId = previousKey;
   let storageNodeUrl = previousNodeUrl;
   let shardedToS3 = false;
+  let shardRes: WriteJsonShardResult | null = null;
+  let pendingClearKey = '';
+  let pendingClearNodeUrl = '';
 
   if (client && hasHeavyTeachingContent(itemToCache)) {
-    const shardRes = await writeJsonShard<TeachingS3ShardPayload>({
+    shardRes = await writeJsonShard<TeachingS3ShardPayload>({
       kind: 'teaching',
       prefix: 'teaching',
       id: itemToCache.id,
@@ -883,6 +889,7 @@ export const upsertTeachingToSupabase = async (
       },
       previousKey,
       previousNodeUrl,
+      deferPreviousDelete: true,
     });
     if (shardRes.sharded && isValidS3AssetKey(shardRes.jsonId)) {
       vaultJsonId = shardRes.jsonId;
@@ -892,7 +899,8 @@ export const upsertTeachingToSupabase = async (
       itemToCache.storageNodeUrl = storageNodeUrl;
     }
   } else if (client && isValidS3AssetKey(previousKey)) {
-    await deleteJsonShard(previousKey, previousNodeUrl);
+    pendingClearKey = previousKey;
+    pendingClearNodeUrl = previousNodeUrl;
     vaultJsonId = '';
     storageNodeUrl = '';
     itemToCache.vaultJsonId = '';
@@ -987,13 +995,18 @@ export const upsertTeachingToSupabase = async (
     }
 
     if (error) {
-      console.warn('[TeachingSupabaseService] Upsert deferred to local cache:', error.message);
-      return true;
+      console.warn('[TeachingSupabaseService] Upsert failed:', error.message);
+      safeWriteLocalTeaching(currentLocal);
+      await rollbackNewJsonShard(shardRes);
+      return false;
     }
+    await commitDeferredShardCleanup(shardRes, pendingClearKey, pendingClearNodeUrl);
     return true;
   } catch (err) {
     console.warn('[TeachingSupabaseService] Upsert exception:', err);
-    return true;
+    safeWriteLocalTeaching(currentLocal);
+    await rollbackNewJsonShard(shardRes);
+    return false;
   }
 };
 
