@@ -5,7 +5,8 @@ import {
 } from '../_utils/serverSecurity';
 import {
   coerceParamValue,
-  getNeonPool,
+  createNeonPool,
+  ensureNeonWebSocket,
   quoteIdent,
   RESEARCH_TABLE_SCHEMAS,
   ResearchTableSchema,
@@ -180,9 +181,11 @@ export default async function handler(req: any, res: any) {
   const operation = String(body.operation || 'select').toLowerCase();
   const filters: FilterOp[] = Array.isArray(body.filters) ? body.filters : [];
   const orders: OrderSpec[] = Array.isArray(body.orders) ? body.orders : [];
-  const pool = getNeonPool(neonUri);
+  let pool: ReturnType<typeof createNeonPool> | null = null;
 
   try {
+    await ensureNeonWebSocket();
+    pool = createNeonPool(neonUri);
     if (operation === 'select') {
       const rawSelect = String(body.select || '*').trim();
       let selectSql = '*';
@@ -410,5 +413,9 @@ export default async function handler(req: any, res: any) {
         code: err?.code || 'NEON_QUERY_ERROR',
       },
     });
+  } finally {
+    if (pool) {
+      await pool.end().catch(() => {});
+    }
   }
 }

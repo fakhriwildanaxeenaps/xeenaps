@@ -1,5 +1,4 @@
-import crypto from 'crypto';
-import { Pool } from 'pg';
+import { Pool as NeonPool, neonConfig } from '@neondatabase/serverless';
 
 export interface ResearchTableSchema {
   tableName: string;
@@ -157,38 +156,57 @@ export function coerceParamValue(schema: ResearchTableSchema, col: string, value
   return value === undefined ? null : value;
 }
 
-const neonPools = new Map<string, Pool>();
-
-export function getNeonPool(connectionString: string): Pool {
-  const hash = crypto.createHash('sha256').update(connectionString).digest('hex');
-  let pool = neonPools.get(hash);
-  if (!pool) {
-    if (neonPools.size > 4) {
-      const oldestKey = neonPools.keys().next().value;
-      if (oldestKey) {
-        const oldPool = neonPools.get(oldestKey);
-        neonPools.delete(oldestKey);
-        void oldPool?.end().catch(() => {});
-      }
-    }
-    const isEdgeWorker =
-      typeof (globalThis as any).WebSocketPair !== 'undefined' ||
-      (typeof navigator !== 'undefined' &&
-        String(navigator.userAgent || '').includes('Cloudflare-Workers'));
-
-    pool = new Pool({
-      connectionString,
-      ssl: { rejectUnauthorized: false },
-      max: isEdgeWorker ? 2 : 4,
-      idleTimeoutMillis: isEdgeWorker ? 1000 : 30000,
-      connectionTimeoutMillis: 15000,
-      allowExitOnIdle: isEdgeWorker,
-    });
-    pool.on('error', () => {
-      // Prevent unhandled error events from crashing isolate/process on stale Neon sockets
-      neonPools.delete(hash);
-    });
-    neonPools.set(hash, pool);
+export function sanitizeNeonConnectionString(rawUri: string): string {
+  const trimmed = String(rawUri || '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    parsed.searchParams.delete('channel_binding');
+    return parsed.toString();
+  } catch {
+    return trimmed
+      .replace(/([?&])channel_binding=[^&]*(&?)/gi, (_m, sep, trailing) =>
+        trailing ? sep : ''
+      )
+      .replace(/[?&]$/, '');
   }
+}
+
+export function isNeonConnectionString(rawUri: string): boolean {
+  const trimmed = String(rawUri || '').trim();
+  if (!trimmed) return false;
+  try {
+    const host = new URL(trimmed).hostname.toLowerCase();
+    return host.includes('.neon.tech') || host.includes('.neon.');
+  } catch {
+    return trimmed.toLowerCase().includes('.neon.tech');
+  }
+}
+
+export async function ensureNeonWebSocket(): Promise<void> {
+  if (typeof globalThis.WebSocket === 'undefined' && !neonConfig.webSocketConstructor) {
+    try {
+      const wsMod = await import('ws');
+      neonConfig.webSocketConstructor = (wsMod.default || wsMod) as any;
+    } catch {
+      // Runtime without ws package relies on global WebSocket
+    }
+  }
+}
+
+export function createNeonPool(connectionString: string): NeonPool {
+  const cleanUri = sanitizeNeonConnectionString(connectionString);
+  const pool = new NeonPool({
+    connectionString: cleanUri,
+    max: 2,
+    connectionTimeoutMillis: 15000,
+  });
+  pool.on('error', () => {
+    // Prevent unhandled error events from crashing isolate/process on transient WebSocket close
+  });
   return pool;
+}
+
+export function getNeonPool(connectionString: string): NeonPool {
+  return createNeonPool(connectionString);
 }

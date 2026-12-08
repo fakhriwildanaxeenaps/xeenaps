@@ -1,4 +1,4 @@
-import { Pool } from 'pg';
+import { createNeonPool, ensureNeonWebSocket } from './_utils/neonSchema';
 import {
   applyAuthenticatedCors,
   encryptSecret,
@@ -55,15 +55,11 @@ export default async function handler(req: any, res: any) {
       });
     }
 
-    const pool = new Pool({
-      connectionString: uriToTest,
-      ssl: { rejectUnauthorized: false },
-      max: 2,
-      connectionTimeoutMillis: 12000,
-    });
-
     const startTime = Date.now();
+    let pool: ReturnType<typeof createNeonPool> | null = null;
     try {
+      await ensureNeonWebSocket();
+      pool = createNeonPool(uriToTest);
       const client = await pool.connect();
       try {
         await client.query('SELECT 1 AS ok');
@@ -90,7 +86,9 @@ export default async function handler(req: any, res: any) {
         message: err?.message || 'Failed to connect to Neon PostgreSQL URI.',
       });
     } finally {
-      await pool.end().catch(() => {});
+      if (pool) {
+        await pool.end().catch(() => {});
+      }
     }
   }
 

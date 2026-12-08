@@ -9,7 +9,8 @@ import {
 } from './_utils/serverSecurity';
 import {
   coerceParamValue,
-  getNeonPool,
+  createNeonPool,
+  ensureNeonWebSocket,
   quoteIdent,
   RESEARCH_TABLE_SCHEMAS,
   RESEARCH_TABLES_MIGRATION_ORDER,
@@ -63,9 +64,11 @@ export default async function handler(req: any, res: any) {
     });
   }
 
-  const pool = getNeonPool(neonUri);
+  let pool: ReturnType<typeof createNeonPool> | null = null;
 
   try {
+    await ensureNeonWebSocket();
+    pool = createNeonPool(neonUri);
     if (action === 'migrate') {
       // Ensure secondary tables exist idempotently before copying
       for (const sqlFile of SECONDARY_SQL_FILES) {
@@ -241,5 +244,9 @@ export default async function handler(req: any, res: any) {
       status: 'error',
       message: err?.message || 'Migration operation failed.',
     });
+  } finally {
+    if (pool) {
+      await pool.end().catch(() => {});
+    }
   }
 }

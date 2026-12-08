@@ -2,7 +2,13 @@ import fs from 'fs';
 import path from 'path';
 import { Pool } from 'pg';
 import { BUNDLED_DATABASE_SQL } from './_utils/bundledDatabaseSql';
-import { SECONDARY_SQL_FILES } from './_utils/neonSchema';
+import {
+  createNeonPool,
+  ensureNeonWebSocket,
+  isNeonConnectionString,
+  sanitizeNeonConnectionString,
+  SECONDARY_SQL_FILES,
+} from './_utils/neonSchema';
 import {
   applyAuthenticatedCors,
   isRequestAuthenticated,
@@ -376,8 +382,29 @@ async function createExecutor(params: {
   }
 
   if (cleanDbUrl) {
+    if (isNeonConnectionString(cleanDbUrl)) {
+      await ensureNeonWebSocket();
+      const neonPool = createNeonPool(cleanDbUrl);
+      const client = await neonPool.connect();
+      client.release();
+
+      return {
+        mode: 'postgres_uri',
+        query: async (sql: string) => {
+          const res = await neonPool.query(sql);
+          if (Array.isArray(res)) {
+            return res[res.length - 1]?.rows || [];
+          }
+          return res?.rows || [];
+        },
+        close: async () => {
+          await neonPool.end().catch(() => {});
+        },
+      };
+    }
+
     const pool = new Pool({
-      connectionString: cleanDbUrl,
+      connectionString: sanitizeNeonConnectionString(cleanDbUrl),
       ssl: { rejectUnauthorized: false },
       max: 3,
       connectionTimeoutMillis: 12000,
